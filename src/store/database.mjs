@@ -2,9 +2,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, exists, read, redactSecrets, save, string } from './files.mjs'
 
-export function openDatabase(path) {
-  exists(path)
+export function openDatabase(path, { initialize = true } = {}) {
+  check(exists(path) || initialize, '数据库尚未初始化', 404)
   const db = new DatabaseSync(path)
+  if (!initialize) {
+    // Hook 只打开已有库，预留时间给宿主的 5 秒截止时间。
+    db.exec('PRAGMA busy_timeout = 700')
+    return db
+  }
   db.exec(`
     PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
@@ -31,9 +36,13 @@ export function openDatabase(path) {
       INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', old.rowid, old.content);
     END;
     CREATE TABLE IF NOT EXISTS routine_runs (id TEXT PRIMARY KEY, bot_id TEXT, schedule_id TEXT, result TEXT);
-    CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, bot_id TEXT, content TEXT);
+    CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, bot_id TEXT, content TEXT, delivered_at TEXT);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
+  if (!db.prepare('PRAGMA table_info(inbox)').all().some(column => column.name === 'delivered_at')) {
+    db.exec('ALTER TABLE inbox ADD COLUMN delivered_at TEXT')
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS inbox_pending ON inbox(delivered_at) WHERE delivered_at IS NULL')
   return db
 }
 

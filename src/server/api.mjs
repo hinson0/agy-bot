@@ -15,12 +15,13 @@ async function jsonBody(req) {
   return body
 }
 
-export async function api(req, url, { store, version, csrfToken, env, streams, res }) {
+export async function api(req, url, { store, version, csrfToken, env, streams, res, host }) {
   const method = req.method
   const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
   const route = method + ' ' + url.pathname
   switch (route) {
-    case 'GET /api/health': return { ok: true, version }
+    case 'GET /api/health': return { ok: true, version, sync: host.status }
+    case 'POST /api/sync-host': return host.sync()
     case 'GET /api/engines': return { engines: await probeEngines(env) }
     case 'GET /api/bootstrap': {
       const bots = store.listBots()
@@ -30,7 +31,7 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
     case 'GET /api/user-profile': return { userProfile: store.userProfile() }
     case 'PUT /api/user-profile': return { userProfile: store.userProfile(string(body.userProfile ?? body.content)) }
     case 'GET /api/bots': return { bots: store.listBots() }
-    case 'POST /api/bots': return { bot: store.createBot(body) }
+    case 'POST /api/bots': return { bot: store.createBot(body), sync: host.sync() }
   }
   const match = /^\/api\/bots\/([^/]+)(\/.*)?$/.exec(url.pathname)
   check(match, '接口不存在', 404)
@@ -39,13 +40,13 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
   const bot = store.getBot(id)
   switch (method + ' ' + suffix) {
     case 'GET ': return { bot, soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
-    case 'PATCH ': return { bot: store.updateBot(id, body) }
+    case 'PATCH ': return { bot: store.updateBot(id, body), sync: host.sync() }
     case 'DELETE ':
       check(!currentTurn(id, store), '请先停止当前回合再删除分身', 409)
       store.deleteBot(id)
       streams.closeBot(id)
-      return { ok: true }
-    case 'PUT /soul': return { soul: store.soul(id, string(body.soul ?? body.content)) }
+      return { ok: true, sync: host.sync() }
+    case 'PUT /soul': return { soul: store.soul(id, string(body.soul ?? body.content)), sync: host.sync() }
     case 'PUT /memory-doc': return { memoryDoc: store.memoryDoc(id, string(body.memoryDoc ?? body.content)) }
     case 'GET /memories': return { memories: store.memories(id, url.searchParams.get('q') ?? '') }
     case 'POST /memories': return { memory: store.addMemory(id, body.content) }
@@ -54,7 +55,7 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
     case 'PUT /skills/mounted': {
       const mountedSkills = Array.isArray(body) ? body : body.mountedSkills
       check(Array.isArray(mountedSkills), '请提供挂载列表')
-      return { bot: store.updateBot(id, { mountedSkills }) }
+      return { bot: store.updateBot(id, { mountedSkills }), sync: host.sync() }
     }
     case 'GET /schedules': return { schedules: store.schedules(id) }
     case 'PUT /schedules': {

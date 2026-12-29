@@ -9,6 +9,7 @@ import { Store } from '../src/store/index.mjs'
 import { abortBotTurn, getDriver, listDrivers, probeEngines, registerCliDriver, runBotTurn } from '../src/engines/index.mjs'
 import { cliDriver } from '../src/engines/cli.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
+import { internalMarker } from '../src/host-sync/internal.mjs'
 
 // 桩只记录隔离目录内的合成输入与参数，绝不转发到真实引擎。
 const stub = `#!/usr/bin/env node
@@ -26,7 +27,8 @@ if (args[0] === '--version') {
   send({ models: [{ slug: 'model-a' }] })
 } else {
   const input = readFileSync(0, 'utf8').trim()
-  const record = { cwd: process.cwd(), args, input, pid: process.pid, leaked: Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN) }
+  const record = { cwd: process.cwd(), args, input, pid: process.pid,
+    internal: process.env.AGY_BOT_INTERNAL, leaked: Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN) }
   writeFileSync(join(process.env.TEST_DIR, id + '.json'), JSON.stringify(record))
   const agy = id === 'agy.mjs'
   if (process.env.FAIL) {
@@ -67,7 +69,7 @@ if (args[0] === '--version') {
 
 function fixture(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-engines-')))
-  const env = { TEST_DIR: dir, PLUGIN_DATA: dir, ANTIGRAVITY_SIDECAR_UI_TOKEN: randomUUID() }
+  const env = { TEST_DIR: dir, PLUGIN_DATA: dir, PLUGIN_ROOT: join(dir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_TOKEN: randomUUID() }
   for (const id of ['agy', 'codex', 'demo']) {
     const path = join(dir, id + '.mjs')
     writeFileSync(path, stub, { mode: 0o700 })
@@ -107,15 +109,17 @@ for (const engine of ['agy', 'codex']) {
       } finally {
         db.close()
       }
-      const { cwd, args, input, leaked } = record(engine)
+      const { cwd, args, input, internal, leaked } = record(engine)
       assert.equal(cwd, dir)
       assert.equal(leaked, false)
+      assert.equal(internal, '1')
       assert.equal(args[args.indexOf('--model') + 1], 'model-a')
       assert.ok(!args.includes('agentapi'))
       for (const text of ['喜欢短句', '只读检查', '巡检报告', '仔细核对', '用户消息']) assert.ok(input.includes(text))
       if (engine === 'agy') {
         const data = JSON.parse(input)
         assert.equal(data.event, 'user')
+        assert.ok(data.message.content.startsWith(internalMarker))
         assert.ok(data.message.content.endsWith('巡检'))
         assert.deepEqual(args.slice(0, 5), ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json'])
         assert.equal(args[args.indexOf('--mode') + 1], ['plan', 'accept-edits', 'auto'][index])

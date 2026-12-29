@@ -6,3 +6,5 @@ node_modules/
 *.sqlite-*
 .scratch/
 .smart/session-logs/
+/rules/bot-*.md
+/agents/bot-*.md

@@ -20,7 +20,7 @@ async function fixture(t, token = randomUUID()) {
   })
   async function start() {
     if (server) await close()
-    server = createPanelServer({ PLUGIN_DATA: dataDir, ANTIGRAVITY_SIDECAR_UI_TOKEN: token })
+    server = createPanelServer({ PLUGIN_DATA: dataDir, PLUGIN_ROOT: join(dataDir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_TOKEN: token })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = 'http://127.0.0.1:' + server.address().port
@@ -149,7 +149,7 @@ test('从 Sidecar 目录独立启动，优先使用宿主端口，缺少 SDK 仍
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-panel-'))
   const child = spawn(process.execPath, ['main.mjs'], {
     cwd: new URL('../sidecars/panel/', import.meta.url),
-    env: { HOME: dataDir, PLUGIN_DATA: dataDir, ANTIGRAVITY_SIDECAR_UI_PORT: '0', PORT: 'invalid' }
+    env: { HOME: dataDir, PLUGIN_DATA: dataDir, PLUGIN_ROOT: join(dataDir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_PORT: '0', PORT: 'invalid' }
   })
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {

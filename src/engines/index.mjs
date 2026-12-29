@@ -5,6 +5,7 @@ import { compileBotContext, redactSecrets } from '../store/index.mjs'
 import { check, directory, slug } from '../store/files.mjs'
 import { agyDriver } from './agy-driver.mjs'
 import { codexDriver } from './codex-driver.mjs'
+import { internalMarker } from '../host-sync/internal.mjs'
 
 const drivers = new Map()
 const active = new Map()
@@ -114,10 +115,11 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
     try {
       event('status', { status: 'running', userMessage })
       const context = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
-      const input = context + '\n\n## 用户消息\n' + userMessage.content
+      const input = internalMarker + '\n' + context + '\n\n## 用户消息\n' + userMessage.content
       let masked = false
       const result = await driver.runTurn({
-        runId, bot, model, effort, permissionMode, cwd, env, context, input, prompt: userMessage.content,
+        runId, bot, model, effort, permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' },
+        context, input, prompt: userMessage.content,
         engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal,
         onDelta(chunk) {
           if (controller.signal.aborted || !active.has(runId) || !chunk) return

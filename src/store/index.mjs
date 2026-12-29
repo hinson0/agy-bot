@@ -51,10 +51,16 @@ function schedules(items) {
 }
 
 export class Store {
-  constructor(dataDir = getDataDir()) {
-    directory(dataDir)
-    this.root = directory(join(dataDir, 'bots'))
+  constructor(dataDir = getDataDir(), { initialize = true } = {}) {
+    this.root = join(dataDir, 'bots')
     this.profile = join(dataDir, 'USER.md')
+    if (!initialize) {
+      check(exists(dataDir) && exists(this.root), '分身尚未初始化', 404)
+      this.db = openDatabase(join(dataDir, 'memory.sqlite'), { initialize: false })
+      return
+    }
+    directory(dataDir)
+    directory(this.root)
     if (!exists(this.profile)) save(this.profile, '')
     this.db = openDatabase(join(dataDir, 'memory.sqlite'))
     try {
@@ -70,6 +76,14 @@ export class Store {
   }
 
   close() { this.db.close() }
+
+  consumeInbox() {
+    if (!this.db.prepare('SELECT 1 FROM inbox WHERE delivered_at IS NULL LIMIT 1').get()) return []
+    // 带条件的单条写入同时取回本次领取的行，多个普通聊天并发时只有一个能领取。
+    return this.db.prepare(`
+      UPDATE inbox SET delivered_at=? WHERE delivered_at IS NULL RETURNING bot_id, content
+    `).all(new Date().toISOString())
+  }
 
   userProfile(content) {
     if (content !== undefined) save(this.profile, redactSecrets(content))
@@ -235,11 +249,18 @@ export class Store {
   }
 }
 
-export function compileBotContext({ dataDir, botId, query, store: existing }) {
+export function compileBotContext({ dataDir, botId, query, store: existing, fallbackTerms = [] }) {
   const store = existing ?? new Store(dataDir)
   try {
     const { mountedSkills } = store.getBot(botId)
-    const notes = store.memories(botId, query).slice(0, 8).map(row => row.content)
+    const matches = store.memories(botId, query)
+    if (!matches.length) {
+      for (const term of fallbackTerms) {
+        matches.push(...search(store.db, botId, term))
+        if (matches.length >= 8) break
+      }
+    }
+    const notes = [...new Set(matches.map(row => row.content))].slice(0, 8)
     const skills = store.skills(botId).filter(skill => mountedSkills.includes(skill.name))
       .map(skill => `skills/${skill.name}/SKILL.md — ${skill.summary}`)
     return [

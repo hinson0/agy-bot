@@ -8,6 +8,7 @@ import { Store, getDataDir } from '../store/index.mjs'
 import { check } from '../store/files.mjs'
 import { api } from './api.mjs'
 import { createStreams } from './streams.mjs'
+import { getSyncRoot, syncHost } from '../host-sync/sync.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
 const panel = new URL('../../sidecars/panel/public/', import.meta.url)
@@ -45,8 +46,15 @@ function authorize(req, { hostToken, csrf, session, requireReadAuth }, cookieNam
   check(validToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
 }
 
-export function createPanelServer(env = process.env) {
+export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(env) } = {}) {
   const store = new Store(getDataDir(env))
+  const host = {
+    sync() {
+      this.status = syncHost({ store, syncRoot })
+      return this.status
+    }
+  }
+  host.sync()
   const streams = createStreams(store, env)
   const auth = {
     hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
@@ -90,7 +98,7 @@ export function createPanelServer(env = process.env) {
       }
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, auth, cookieName)
-      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res })
+      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host })
       if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {
       if (res.headersSent) return res.destroy()
