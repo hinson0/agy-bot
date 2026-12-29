@@ -9,6 +9,7 @@ import { check } from '../store/files.mjs'
 import { api } from './api.mjs'
 import { createStreams } from './streams.mjs'
 import { getSyncRoot, syncHost } from '../host-sync/sync.mjs'
+import { createScheduler } from '../scheduler/index.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
 const panel = new URL('../../sidecars/panel/public/', import.meta.url)
@@ -46,7 +47,7 @@ function authorize(req, { hostToken, csrf, session, requireReadAuth }, cookieNam
   check(validToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
 }
 
-export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(env) } = {}) {
+export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(env), schedulerOptions } = {}) {
   const store = new Store(getDataDir(env))
   const host = {
     sync() {
@@ -56,6 +57,10 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
   }
   host.sync()
   const streams = createStreams(store, env)
+  const scheduler = createScheduler({
+    ...schedulerOptions, store, env, onEvent: streams.publish,
+    onUpdate: run => streams.notifyRoutine(run.botId, run)
+  })
   const auth = {
     hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
     requireReadAuth: Boolean(env.ANTIGRAVITY_SIDECAR_UI_TOKEN),
@@ -98,7 +103,7 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       }
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, auth, cookieName)
-      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host })
+      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host, scheduler })
       if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {
       if (res.headersSent) return res.destroy()
@@ -106,9 +111,10 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
     }
   })
+  server.once('listening', scheduler.start)
   const close = server.close.bind(server)
   server.close = callback => {
-    const drained = streams.close()
+    const drained = Promise.all([scheduler.stop(), streams.close()])
     return close(error => {
       drained.then(() => {
         store.close()

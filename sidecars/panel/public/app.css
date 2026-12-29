@@ -185,3 +185,20 @@ main { container-type: inline-size; }
 article.receipt { margin: 10px auto; max-width: 100%; text-align: center; }
 article.receipt div { background: var(--card); color: var(--secondary); font-size: 12px; padding: 7px 12px; border-radius: 14px; }
 article.receipt time { display: none; }
+
+#unread { margin-left: auto; flex: none; color: var(--danger); padding: 3px 7px; font-size: 12px; }
+#unread::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+#otherUnread { display: none; }
+@media (width < 900px) { #otherUnread { display: inline-block; } }
+#editor { max-height: 90dvh; overflow-y: auto; }
+#editor .actions { position: sticky; bottom: 0; padding-block: 8px; background: var(--bg); }
+#fields .inline { margin: 10px 0; }
+.plan { display: grid; gap: 9px; border-top: 1px solid var(--border); padding: 14px 0; }
+.plan .inline { flex: none; white-space: nowrap; gap: 5px; }
+.plan code { font-size: 12px; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.plan-actions button { padding: 5px 7px; font-size: 12px; }
+.plan-actions button:first-child { color: var(--primary); background: var(--tint); }
+.plan-actions button:last-child, .plan .failed { color: var(--danger); }
+.plan b { font-size: 12px; }
+.plan p { white-space: pre-wrap; }

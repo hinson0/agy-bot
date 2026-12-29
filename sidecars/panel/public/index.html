@@ -25,6 +25,8 @@
       <div class="row">
         <strong id="current"></strong>
         <select id="picker" aria-label="切换分身"></select>
+        <button type="button" id="unread" title="标为已读" hidden></button>
+        <span class="dot" id="otherUnread" title="其他分身有未读巡检" hidden></span>
         <button class="new icon compact" aria-label="新建分身">＋</button>
         <button id="open" class="icon compact" aria-label="分身设置">
           <svg viewBox="0 0 24 24"><path d="M4 7h5m5 0h6M4 17h8m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
@@ -110,13 +112,9 @@
         </form>
       </section>
       <section id="routines" hidden>
-        <strong>定时巡检</strong>
-        <p>当前仅保存计划，暂不执行。请勿填写含凭据的网址或命令。</p>
-        <form id="plans">
-          <div id="items"></div>
-          <button type="button" id="addPlan">＋ 添加计划</button>
-          <button class="primary">保存计划</button>
-        </form>
+        <div class="row"><strong>定时巡检</strong><button class="primary" id="addPlan">＋ 新建计划</button></div>
+        <p>工作台后台服务运行时按计划检查。前置检查未触发时，不调用模型。</p>
+        <div id="items"></div>
       </section>
       <form id="config">
         <label>默认工作目录<input name="defaultCwd" placeholder="留空使用分身专属工作目录"></label>

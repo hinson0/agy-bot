@@ -79,7 +79,7 @@ export function abortBotTurn(botIdOrRunId) {
   return true
 }
 
-function workDir(store, bot, cwd) {
+export function workDir(store, bot, cwd) {
   const path = cwd || bot.defaultCwd
   if (!path) return resolve(directory(store.path(bot.id, 'workspace')))
   const absolute = resolve(path)

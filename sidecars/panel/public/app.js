@@ -194,6 +194,9 @@ function renderContacts() {
   }
   if (!bot) $('#picker').add(new Option('Agy Bot'))
   $('#current').textContent = bot?.name || 'Agy Bot'
+  $('#unread').hidden = !bot?.unreadCount
+  $('#unread').textContent = (bot?.unreadCount || 0) + ' 条未读'
+  $('#otherUnread').hidden = !state.bots.some(item => item !== bot && item.unreadCount)
   renderRuntime()
 }
 on($('#picker'), 'change', () => selectBot(state.bots.find(item => item.id === $('#picker').value)))
@@ -334,6 +337,13 @@ function connectStream() {
       return
     }
     const data = JSON.parse(event.data)
+    if (event.type === 'routine') {
+      const item = state.bots.find(item => item.id === data.botId)
+      if (item) item.unreadCount = data.unreadCount
+      if (data.run && data.botId === bot.id) showRun(data.run)
+      renderContacts()
+      return
+    }
     if (event.type === 'receipt') return appendMessage(data.message)
     if (event.type !== 'status' && running !== data.runId) return
     switch (event.type) {
@@ -365,7 +375,7 @@ function connectStream() {
     }
     controls()
   }
-  for (const type of ['status', 'delta', 'message', 'receipt', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 async function load(id) {
@@ -394,8 +404,7 @@ async function selectBot(item) {
   $('#query').value = ''
   $('#note').reset()
   $('#skill').reset()
-  $('#items').replaceChildren()
-  plans.schedules.forEach(plan => addPlan(plan))
+  renderPlans(plans)
   renderMessages(chat.messages)
   renderMemories(notes.memories)
   renderSkills(catalog)
@@ -698,41 +707,144 @@ submit('#skill', async (data, form) => {
   if (active === bot) renderSkills(catalog)
 })
 
-function addPlan(plan = {}) {
-  const group = element('details')
-  group.open = !plan.id
-  group.append(element('summary', plan.name || '新计划'))
-  group.dataset.id = plan.id || crypto.randomUUID()
-  field(group, '启用', 'enabled', plan.enabled, 'checkbox')
-  field(group, '名称', 'name', plan.name, 'text', true)
-  field(group, 'Cron', 'cron', plan.cron ?? '0 9 * * *', 'text', true)
-  field(group, '时区', 'timezone', plan.timezone ?? 'Asia/Shanghai', 'text', true)
-  field(group, '前置检查', 'precheck', plan.precheck)
-  field(group, '技能标识', 'skill', plan.skill)
-  field(group, '巡检要求', 'prompt', plan.prompt, 'textarea')
-  field(group, 'Webhook URL', 'webhookUrl', plan.webhookUrl, 'url')
-  const remove = element('button', '移除计划')
-  remove.type = 'button'
-  remove.onclick = () => group.remove()
-  group.append(remove)
-  $('#items').append(group)
+let schedules = []
+const planRows = new Map()
+const statuses = {
+  success: '成功', failed: '失败', skipped_precheck: '跳过 · 前置条件未满足',
+  skipped_overlap: '跳过 · 上一轮未结束', skipped_busy: '跳过 · 分身忙碌', cancelled: '已停止'
 }
-$('#addPlan').onclick = () => addPlan()
-submit('#plans', async () => {
+const triggers = { stdout_changed: '输出变化', exit_nonzero: '非零退出' }
+
+on($('#unread'), 'click', async () => {
   const active = bot
-  const schedules = [...all('#items details')].map(group => {
-    const plan = { id: group.dataset.id }
-    for (const input of group.querySelectorAll('input,textarea')) {
-      plan[input.name] = input.type === 'checkbox' ? input.checked : input.value
-    }
-    return plan
-  })
-  const result = await botApi('/schedules', 'PUT', { schedules })
-  if (bot !== active) return
-  $('#items').replaceChildren()
-  result.schedules.forEach(plan => addPlan(plan))
-  notify('已保存巡检计划')
+  await botApi('/mark-read', 'POST')
+  active.unreadCount = 0
+  renderContacts()
 })
+
+function checkSettings(plan) {
+  return typeof plan.precheck === 'string' ? { command: plan.precheck } : plan.precheck || {}
+}
+
+function runLabel(run) {
+  const status = statuses[run.status] || run.status
+  const webhook = { pending: '投递中', failed: '投递失败', success: '已投递' }[run.webhookStatus]
+  return [status, new Date(run.timestamp).toLocaleString(), webhook].filter(Boolean).join(' · ')
+}
+
+function showRun(run) {
+  const card = planRows.get(run.scheduleId)
+  if (!card || card.latest?.timestamp > run.timestamp && card.latest.id !== run.id) return
+  card.latest = run
+  card.status.textContent = runLabel(run)
+  card.status.classList.toggle('failed', run.status === 'failed' || run.webhookStatus === 'failed')
+  card.history.hidden = true
+}
+
+async function savePlans(items) {
+  const active = bot
+  const result = await botApi('/schedules', 'PUT', { schedules: items })
+  if (active === bot) renderPlans(result)
+}
+
+function editPlan(plan = {}) {
+  const pre = checkSettings(plan)
+  edit(plan.id ? '编辑巡检计划' : '新建巡检计划', parent => {
+    field(parent, '名称', 'name', plan.name, 'text', true)
+    field(parent, '启用自动巡检', 'enabled', plan.enabled, 'checkbox')
+    field(parent, 'Cron（分 时 日 月 星期）', 'cron', plan.cron ?? '0 9 * * *', 'text', true)
+    field(parent, '时区', 'timezone', plan.timezone ?? 'Asia/Shanghai', 'text', true)
+    field(parent, '前置检查命令（可选）', 'command', pre.command).placeholder = 'git status --porcelain'
+    parent.append(element('p', '命令以本机用户权限执行，不受引擎沙箱限制。仅填写可信命令，勿包含凭据。'))
+    const label = element('label', '唤醒条件')
+    const select = element('select')
+    select.name = 'triggerOn'
+    for (const [key, title] of Object.entries(triggers)) select.add(new Option(title, key))
+    select.value = pre.triggerOn || 'stdout_changed'
+    label.append(select)
+    parent.append(label)
+    const timeout = field(parent, '前置检查超时（毫秒）', 'timeoutMs', pre.timeoutMs ?? 15000, 'number', true)
+    timeout.min = 1
+    timeout.max = 60000
+    field(parent, '专属技能标识（可选）', 'skill', plan.skill)
+    field(parent, '巡检要求', 'prompt', plan.prompt, 'textarea').rows = 3
+    field(parent, 'Webhook URL（可选，将发送巡检摘要）', 'webhookUrl', plan.webhookUrl, 'url')
+  }, async ({ command, triggerOn, timeoutMs, enabled, ...fields }) => {
+    const updated = { ...fields, id: plan.id || crypto.randomUUID(), enabled: Boolean(enabled),
+      precheck: { command, triggerOn, timeoutMs: Number(timeoutMs) } }
+    await savePlans(plan.id ? schedules.map(item => item === plan ? updated : item) : [...schedules, updated])
+  })
+}
+
+function renderPlans({ schedules: items, latestRuns }) {
+  schedules = items
+  planRows.clear()
+  const list = $('#items')
+  list.replaceChildren()
+  if (!items.length) list.append(element('small', '还没有计划。新建后可先手动运行一次。'))
+  for (const plan of items) {
+    const base = '/schedules/' + encodeURIComponent(plan.id)
+    const group = element('div')
+    group.className = 'plan'
+    const heading = element('div')
+    heading.className = 'row'
+    heading.append(element('strong', plan.name))
+    const toggle = field(heading, '启用', 'enabled', plan.enabled, 'checkbox')
+    on(toggle, 'change', async () => {
+      toggle.disabled = true
+      try {
+        await savePlans(items.map(item => item === plan ? { ...plan, enabled: toggle.checked } : item))
+      } catch (error) {
+        toggle.checked = !toggle.checked
+        toggle.disabled = false
+        throw error
+      }
+    })
+    const pre = checkSettings(plan)
+    const preInfo = pre.command ? [triggers[pre.triggerOn || 'stdout_changed'], pre.command, (pre.timeoutMs || 15000) + ' ms'].join(' · ') : '无前置检查'
+    const status = element('small', '尚未运行')
+    const actions = element('div')
+    actions.className = 'plan-actions'
+    const history = element('div')
+    history.hidden = true
+    const run = element('button', '立即运行')
+    const records = element('button', '历史')
+    const modify = element('button', '编辑')
+    const remove = element('button', '删除')
+    actions.append(run, records, modify, remove)
+    group.append(heading, element('code', plan.cron + ' · ' + plan.timezone), element('small', preInfo), status)
+    const skip = pre.command && field(group, '本次跳过前置检查', 'skip', false, 'checkbox')
+    on(run, 'click', async () => {
+      const active = bot
+      run.disabled = true
+      run.textContent = '运行中…'
+      try {
+        const result = await botApi(base + '/run', 'POST', { skipPrecheck: Boolean(skip?.checked) })
+        if (active === bot) showRun(result.run)
+      } finally {
+        if (skip) skip.checked = false
+        run.disabled = false
+        run.textContent = '立即运行'
+      }
+    })
+    on(records, 'click', async () => {
+      if (!history.hidden) { history.hidden = true; return }
+      const { runs } = await botApi(base + '/runs')
+      history.replaceChildren()
+      for (const row of runs) history.append(element('b', runLabel(row)), element('p', row.summary))
+      if (!runs.length) history.append(element('small', '暂无运行记录'))
+      history.hidden = false
+    })
+    modify.onclick = () => editPlan(plan)
+    remove.onclick = () => confirmDelete('删除「' + plan.name + '」？', '将停止后续调度，已归档的对话会保留。',
+      () => savePlans(items.filter(item => item !== plan)))
+    group.append(actions, history)
+    list.append(group)
+    planRows.set(plan.id, { status, history })
+  }
+  latestRuns.forEach(showRun)
+}
+$('#addPlan').onclick = () => editPlan()
 
 load().catch(error => notify(error.message))
 

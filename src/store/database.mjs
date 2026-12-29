@@ -41,9 +41,14 @@ export function openDatabase(path, { initialize = true } = {}) {
       INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', old.rowid, old.content);
     END;
     CREATE TABLE IF NOT EXISTS routine_runs (id TEXT PRIMARY KEY, bot_id TEXT, schedule_id TEXT, result TEXT);
+    CREATE INDEX IF NOT EXISTS routine_history ON routine_runs(bot_id, schedule_id);
     CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, bot_id TEXT, content TEXT, delivered_at TEXT);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
+  const runColumns = new Set(db.prepare('PRAGMA table_info(routine_runs)').all().map(column => column.name))
+  for (const column of ['status', 'started_at', 'finished_at', 'webhook_status']) {
+    if (!runColumns.has(column)) db.exec('ALTER TABLE routine_runs ADD COLUMN ' + column + ' TEXT')
+  }
   if (!db.prepare('PRAGMA table_info(inbox)').all().some(column => column.name === 'delivered_at')) {
     db.exec('ALTER TABLE inbox ADD COLUMN delivered_at TEXT')
   }

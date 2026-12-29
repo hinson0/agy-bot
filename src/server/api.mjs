@@ -16,7 +16,7 @@ async function jsonBody(req) {
   return body
 }
 
-export async function api(req, url, { store, version, csrfToken, env, streams, res, host }) {
+export async function api(req, url, { store, version, csrfToken, env, streams, res, host, scheduler }) {
   const method = req.method
   const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
   const route = method + ' ' + url.pathname
@@ -49,10 +49,25 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
   const [, encoded, suffix = ''] = match
   const id = decodeURIComponent(encoded)
   const bot = store.getBot(id)
+  const routine = /^\/schedules\/([^/]+)\/(run|runs)$/.exec(suffix)
+  if (routine) {
+    const scheduleId = decodeURIComponent(routine[1])
+    if (method === 'POST' && routine[2] === 'run') {
+      const run = await scheduler.runNow(id, scheduleId, { skipPrecheck: body.skipPrecheck })
+      return { run }
+    }
+    if (method === 'GET' && routine[2] === 'runs') return { runs: scheduler.history(id, scheduleId) }
+  }
+  function plans(items) {
+    const schedules = store.schedules(id, items)
+    const latestRuns = schedules.flatMap(plan => scheduler.history(id, plan.id, 1))
+    return { schedules, latestRuns }
+  }
   switch (method + ' ' + suffix) {
     case 'GET ': return { bot, soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
     case 'PATCH ': return { bot: store.updateBot(id, body), sync: host.sync() }
     case 'DELETE ':
+      check(!scheduler.busy(id), '巡检正在运行，请稍后再删除分身', 409)
       check(!currentTurn(id, store), '请先停止当前回合再删除分身', 409)
       store.deleteBot(id)
       streams.closeBot(id)
@@ -68,11 +83,11 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
       check(Array.isArray(mountedSkills), '请提供挂载列表')
       return { bot: store.updateBot(id, { mountedSkills }), sync: host.sync() }
     }
-    case 'GET /schedules': return { schedules: store.schedules(id) }
+    case 'GET /schedules': return plans()
     case 'PUT /schedules': {
       const items = Array.isArray(body) ? body : body.schedules
       check(Array.isArray(items), '请提供定时巡检列表')
-      return { schedules: store.schedules(id, items) }
+      return plans(items)
     }
     case 'GET /messages': return { messages: store.messages(id) }
     case 'GET /stream': return streams.subscribe(id, res)
@@ -85,7 +100,11 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
       abortBotTurn(run.runId)
       return { runId: run.runId, status: 'stopping' }
     }
-    case 'POST /mark-read': return { bot: store.markRead(id) }
+    case 'POST /mark-read': {
+      const updated = store.markRead(id)
+      streams.notifyRoutine(id)
+      return { bot: updated }
+    }
   }
   const memory = /^\/memories\/([^/]+)$/.exec(suffix)
   if (method === 'DELETE' && memory) {

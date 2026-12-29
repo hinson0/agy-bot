@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="overview-title overview-desc" font-family="system-ui, PingFang SC, Noto Sans CJK SC, sans-serif" id="overview-zh-root">
+<title id="overview-title">常驻分身与定时巡检</title><desc id="overview-desc">双入口连接同一工作台。普通聊天可点名分身客串，工作台可引用或唤醒其他会话。前置检查未触发时跳过引擎。</desc>
+<defs><marker id="overview-zh-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#565571"/></marker></defs>
+<rect width="1200" height="720" fill="#f6f6fb"/>
+<text x="48" y="48" font-size="22" font-weight="740" fill="#584acc" text-anchor="start">Agy Bot</text>
+<text x="48" y="96" font-size="36" font-weight="720" fill="#232438" text-anchor="start">常驻分身与定时巡检</text>
+<text x="1152" y="92" font-size="17" font-weight="500" fill="#595b74" text-anchor="end">Antigravity    /    v0.1</text>
+<line x1="352" y1="204" x2="444" y2="204" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<line x1="752" y1="180" x2="844" y2="180" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<text x="798" y="170" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">@ 会话</text>
+<line x1="848" y1="240" x2="756" y2="240" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<text x="802" y="230" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">@ 分身</text>
+<line x1="600" y1="272" x2="600" y2="332" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<line x1="352" y1="404" x2="444" y2="404" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<line x1="752" y1="404" x2="844" y2="404" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<line x1="352" y1="604" x2="444" y2="604" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<line x1="600" y1="536" x2="600" y2="476" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<text x="612" y="511" font-size="14" font-weight="680" fill="#45465e" text-anchor="start">触发</text>
+<line x1="752" y1="604" x2="844" y2="604" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
+<text x="798" y="594" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">未触发</text>
+<rect x="48" y="136" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="164" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">入口</text>
+<text x="68" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">双入口</text>
+<text x="68" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">辅助面板   /</text>
+<text x="68" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">侧边栏   /sidebar</text>
+<rect x="448" y="136" width="304" height="136" rx="8" fill="#eeebff" stroke="#584acc" stroke-width="2"/>
+<text x="468" y="164" font-size="15" font-weight="680" fill="#584acc" text-anchor="start">工作台</text>
+<text x="468" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">常驻分身</text>
+<text x="468" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">对话与分身配置</text>
+<text x="468" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">@ 引用其他分身或会话</text>
+<rect x="848" y="136" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="164" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">双向 @</text>
+<text x="868" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">普通聊天</text>
+<text x="868" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">聊天中点名分身单轮客串</text>
+<text x="868" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">工作台只读引用或传话唤醒</text>
+<rect x="48" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">本机存储</text>
+<text x="68" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">分身上下文</text>
+<text x="68" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">共享用户档案与独立人设</text>
+<text x="68" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">私有记忆与专属技能</text>
+<rect x="448" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="468" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">执行引擎</text>
+<text x="468" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">多引擎网关</text>
+<text x="468" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">agy   /   codex   /   扩展驱动</text>
+<text x="468" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">使用本机登录状态</text>
+<rect x="848" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">归档</text>
+<text x="868" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">主线程与提醒</text>
+<text x="868" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">巡检记录、未读红点与胶囊</text>
+<text x="868" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">可选单向 Webhook</text>
+<rect x="48" y="536" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="564" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">定时巡检</text>
+<text x="68" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">按时区调度</text>
+<text x="68" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">五段 Cron 与 IANA 时区</text>
+<text x="68" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">最短触发间隔为一分钟</text>
+<rect x="448" y="536" width="304" height="136" rx="8" fill="#eeebff" stroke="#584acc" stroke-width="2"/>
+<text x="468" y="564" font-size="15" font-weight="680" fill="#584acc" text-anchor="start">本地命令</text>
+<text x="468" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">可选前置检查</text>
+<text x="468" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">输出改变或退出码非零</text>
+<text x="468" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">不配置时直接唤醒分身</text>
+<rect x="848" y="536" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="564" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">静默跳过</text>
+<text x="868" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">0 次引擎调用</text>
+<text x="868" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">不消耗模型额度</text>
+<text x="868" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">仅记录跳过原因</text>
+</svg>

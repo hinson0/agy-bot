@@ -17,6 +17,14 @@ export function createStreams(store, env) {
     for (const res of listeners.get(event.botId) ?? []) send(res, event)
   }
 
+  function notifyRoutine(botId, run) {
+    const { unreadCount } = store.getBot(botId)
+    for (const [id, clients] of listeners) {
+      const event = { type: 'routine', botId, unreadCount, run: id === botId ? run : undefined }
+      for (const res of clients) send(res, event)
+    }
+  }
+
   function subscribe(id, res) {
     check(!closing, '工作台正在关闭', 503)
     res.writeHead(200, {
@@ -65,5 +73,5 @@ export function createStreams(store, env) {
     return start(options.bot, options.prompt, options)
   }
 
-  return { subscribe, start, runBotTurn, publish, closeBot, close }
+  return { subscribe, start, runBotTurn, publish, notifyRoutine, closeBot, close }
 }

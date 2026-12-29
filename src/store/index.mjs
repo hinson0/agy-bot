@@ -3,6 +3,7 @@ import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
 import { appendMessage, openDatabase, search, syncMemory } from './database.mjs'
+import { validatePlan } from '../scheduler/config.mjs'
 
 export { getDataDir, redactSecrets }
 
@@ -41,12 +42,7 @@ function schedules(items) {
     const { id = randomUUID(), enabled = false } = item
     check(!ids.has(string(id, true)) && typeof enabled === 'boolean', '计划标识重复或启用状态无效')
     ids.add(id)
-    return {
-      id, name: string(item.name, true), enabled,
-      cron: string(item.cron, true), timezone: string(item.timezone ?? 'Asia/Shanghai', true),
-      precheck: string(item.precheck ?? ''), skill: item.skill ? slug(item.skill) : '',
-      prompt: string(item.prompt ?? ''), webhookUrl: string(item.webhookUrl ?? '')
-    }
+    return { id, enabled, ...validatePlan(item) }
   })
 }
 
@@ -151,6 +147,7 @@ export class Store {
       }
       this.db.prepare('DELETE FROM meta WHERE key=?').run('memory:' + id)
       this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('engineSessionId:' + id + ':*')
+      this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('routine:' + id + ':*')
       rmSync(join(this.root, id), { recursive: true })
       this.db.exec('COMMIT')
     } catch (error) {
@@ -189,10 +186,17 @@ export class Store {
     this.memoryDoc(id, [before, after].filter(Boolean).join('\n\n'), memId)
   }
 
+  skillDoc(id, name) {
+    const dir = this.path(id, 'skills')
+    const folder = join(dir, slug(name))
+    check(exists(dir) && exists(folder), '巡检关联的专属技能不存在', 404)
+    return read(join(folder, 'SKILL.md'))
+  }
+
   skills(id) {
     const dir = directory(this.path(id, 'skills'))
     return folders(dir).map(name => {
-      const content = read(join(dir, slug(name), 'SKILL.md'))
+      const content = this.skillDoc(id, name)
       const summary = content.split(/\r?\n/).find(line => line.trim() && line !== '---') ?? ''
       return { name, summary: summary.replace(/^#+\s*/, '').slice(0, 160) }
     })
