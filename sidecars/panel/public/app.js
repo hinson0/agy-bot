@@ -334,6 +334,7 @@ function connectStream() {
       return
     }
     const data = JSON.parse(event.data)
+    if (event.type === 'receipt') return appendMessage(data.message)
     if (event.type !== 'status' && running !== data.runId) return
     switch (event.type) {
       case 'status':
@@ -364,7 +365,7 @@ function connectStream() {
     }
     controls()
   }
-  for (const type of ['status', 'delta', 'message', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'delta', 'message', 'receipt', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 async function load(id) {
@@ -382,6 +383,7 @@ async function selectBot(item) {
   $('#settings').hidden = $('#composer').hidden = !bot
   $('#first').hidden = Boolean(bot)
   $('#composer').reset()
+  resetMentions()
   renderContacts()
   connectStream()
   if (!bot) return renderMessages([])
@@ -404,13 +406,164 @@ async function selectBot(item) {
   renderContacts()
 }
 
+const composerInput = $('#composer textarea')
+const targetList = $('#targets')
+const mentions = new Map()
+let searchTimer
+let searchVersion = 0
+let optionIndex = 0
+
+function closeTargets() {
+  clearTimeout(searchTimer)
+  searchVersion++
+  targetList.hidden = true
+  targetList.replaceChildren()
+  composerInput.removeAttribute('aria-activedescendant')
+}
+
+function renderMentions() {
+  const list = $('#mentions')
+  list.replaceChildren()
+  list.hidden = !mentions.size
+  let relayCount = 0
+  for (const [key, target] of mentions) {
+    const chip = element('div')
+    chip.className = 'mention'
+    const label = element('span', '@' + target.name)
+    label.title = target.name + ' · ' + key
+    const relay = target.mode === 'relay'
+    if (relay) relayCount++
+    const toggle = element('button', relay ? '读完传话' : '只读')
+    toggle.type = 'button'
+    toggle.title = relay ? '切换为只读引用' : '切换为读完传话'
+    toggle.setAttribute('aria-pressed', relay)
+    toggle.onclick = () => {
+      target.mode = relay ? 'read' : 'relay'
+      if (target.mode === 'relay') {
+        target.preview = '正在读取最近一条消息…'
+        api('/targets/read', 'POST', { targetType: target.type, targetId: target.id, maxTurns: 1, maxChars: 180 })
+          .then(({ summary }) => {
+            if (mentions.get(key) !== target || target.mode !== 'relay') return
+            target.preview = summary || '目标暂无消息'
+            renderMentions()
+          }).catch(error => {
+            if (mentions.get(key) !== target || target.mode !== 'relay') return
+            target.mode = 'read'
+            renderMentions()
+            notify(error.message)
+          })
+      }
+      renderMentions()
+      composerInput.focus()
+    }
+    const remove = element('button', '×')
+    remove.type = 'button'
+    remove.setAttribute('aria-label', '移除引用 ' + target.name)
+    remove.onclick = () => {
+      mentions.delete(key)
+      renderMentions()
+      composerInput.focus()
+    }
+    chip.append(label, toggle, remove)
+    list.append(chip)
+    if (relay) {
+      const preview = element('small', '最近消息 · ' + target.preview)
+      preview.title = target.preview
+      list.append(preview)
+    }
+  }
+  $('#relayHint').hidden = !relayCount
+  $('#relayHint').textContent = '发送时将把下方正文传给 ' + relayCount + ' 个目标并唤醒对方'
+  $('#send').title = relayCount ? '确认发送传话' : '发送消息'
+  $('#send').setAttribute('aria-label', $('#send').title)
+}
+
+function resetMentions() {
+  closeTargets()
+  mentions.clear()
+  renderMentions()
+}
+
+function highlight(index) {
+  const options = targetList.querySelectorAll('button')
+  if (!options.length) return
+  optionIndex = (index + options.length) % options.length
+  options.forEach((option, i) => option.setAttribute('aria-selected', i === optionIndex))
+  const selected = options[optionIndex]
+  composerInput.setAttribute('aria-activedescendant', selected.id)
+  selected.scrollIntoView({ block: 'nearest' })
+}
+
+function searchTargets() {
+  closeTargets()
+  const end = composerInput.selectionStart
+  const match = /(?<![\w@])@([^\s@]*)$/.exec(composerInput.value.slice(0, end))
+  if (!match || !bot) return
+  const version = searchVersion
+  targetList.hidden = false
+  targetList.append(element('strong', '正在查找…'))
+  searchTimer = setTimeout(async () => {
+    try {
+      const query = new URLSearchParams({ currentBotId: bot.id, q: match[1] })
+      const result = await api('/targets?' + query)
+      if (version !== searchVersion) return
+      targetList.replaceChildren()
+      let count = 0
+      for (const [group, items] of [['其他分身', result.bots], ['最近 AGY 会话', result.sessions]]) {
+        const choices = items.filter(item => !mentions.has(item.type + ':' + item.id))
+        if (!choices.length) continue
+        targetList.append(element('strong', group))
+        for (const item of choices) {
+          const option = element('button')
+          option.type = 'button'
+          option.id = 'target-' + count++
+          option.tabIndex = -1
+          option.setAttribute('role', 'option')
+          const details = item.type === 'bot' ? item.engine + ' · ' + (item.role || item.id) :
+            new Date(item.updatedAt).toLocaleString() + ' · ' + item.id
+          option.append(element('span', item.name), element('small', details))
+          option.onmousedown = event => event.preventDefault()
+          option.onclick = () => {
+            if (mentions.size >= 8) return notify('一次最多引用 8 个目标')
+            mentions.set(item.type + ':' + item.id, { ...item, mode: 'read' })
+            composerInput.setRangeText('', match.index, end, 'end')
+            closeTargets()
+            renderMentions()
+            composerInput.focus()
+          }
+          targetList.append(option)
+        }
+      }
+      if (!count) targetList.append(element('strong', '没有匹配的目标'))
+      highlight(0)
+    } catch (error) {
+      if (version === searchVersion) targetList.replaceChildren(element('strong', error.message))
+    }
+  }, 130)
+}
+
+composerInput.oninput = searchTargets
+composerInput.onclick = searchTargets
+document.addEventListener('pointerdown', event => {
+  if (event.target !== composerInput && !targetList.contains(event.target)) closeTargets()
+})
+
 submit('#composer', async ({ content }, form) => {
   if (running || saving || !connected) return
   const active = bot
-  const { userMessage } = await botApi('/messages', 'POST', { content, stream: true })
+  const selected = [...mentions.values()].map(({ type, id, mode }) => ({ type, id, mode }))
+  const relay = selected.some(target => target.mode === 'relay')
+  if (relay) progress('正在投递…')
+  let result
+  try {
+    result = await botApi('/messages', 'POST', { content, stream: true, mentions: selected })
+  } finally {
+    if (active === bot && relay && !running) progress('Enter 发送，Shift + Enter 换行')
+  }
   if (active !== bot) return
   if (form.elements.content.value === content) form.reset()
-  if (userMessage.content !== content) notify('已遮蔽敏感内容')
+  resetMentions()
+  if (result.userMessage.content !== content) notify('已遮蔽敏感内容')
   form.elements.content.focus()
 })
 on($('#stop'), 'click', async () => {
@@ -419,7 +572,25 @@ on($('#stop'), 'click', async () => {
   await botApi('/abort', 'POST', { runId })
   if (running === runId) progress('正在停止…')
 })
-$('#composer textarea').onkeydown = event => {
+composerInput.onkeydown = event => {
+  if (event.isComposing) return
+  if (!targetList.hidden) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeTargets()
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      highlight(optionIndex + (event.key === 'ArrowUp' ? -1 : 1))
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      targetList.querySelector('button[aria-selected=true]')?.click()
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
     $('#composer').requestSubmit()

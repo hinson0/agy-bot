@@ -1,5 +1,6 @@
 import { check, string } from '../store/files.mjs'
 import { abortBotTurn, currentTurn, probeEngines } from '../engines/index.mjs'
+import { listMentionTargets, readTargetContext, sendToTarget, postMessage } from '../sessions/index.mjs'
 
 async function jsonBody(req) {
   const chunks = []
@@ -23,6 +24,16 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
     case 'GET /api/health': return { ok: true, version, sync: host.status }
     case 'POST /api/sync-host': return host.sync()
     case 'GET /api/engines': return { engines: await probeEngines(env) }
+    case 'GET /api/targets': return listMentionTargets({
+      store, env, currentBotId: url.searchParams.get('currentBotId'), query: url.searchParams.get('q') ?? ''
+    })
+    case 'POST /api/targets/read': return readTargetContext({
+      store, env, targetType: body.targetType, targetId: body.targetId, maxTurns: body.maxTurns, maxChars: body.maxChars
+    })
+    case 'POST /api/targets/send': return sendToTarget({
+      store, env, engineGateway: streams, sourceBotId: body.sourceBotId, targetType: body.targetType,
+      targetId: body.targetId, message: body.message, title: body.title, hopCount: body.hopCount
+    })
     case 'GET /api/bootstrap': {
       const bots = store.listBots()
       const availableSkills = bots.flatMap(bot => store.skills(bot.id).map(skill => ({ botId: bot.id, ...skill })))
@@ -67,8 +78,7 @@ export async function api(req, url, { store, version, csrfToken, env, streams, r
     case 'GET /stream': return streams.subscribe(id, res)
     case 'POST /messages':
       check(!currentTurn(id, store), '该分身正在回复，请先停止当前回合', 409)
-      if (body.stream === true) return streams.start(bot, body.content)
-      return { message: store.addMessage(id, body.content) }
+      return postMessage({ store, bot, streams, env, body })
     case 'POST /abort': {
       const run = currentTurn(id, store)
       check(run && (!body.runId || body.runId === run.runId), '当前没有对应的运行中回合', 409)

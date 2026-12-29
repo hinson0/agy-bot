@@ -22,6 +22,11 @@ export function openDatabase(path, { initialize = true } = {}) {
       role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
+    CREATE TABLE IF NOT EXISTS outbox (
+      id TEXT PRIMARY KEY, source_bot_id TEXT, target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+      title TEXT NOT NULL, message TEXT NOT NULL, hop_count INTEGER NOT NULL,
+      status TEXT NOT NULL, created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS memories (
       id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, content TEXT NOT NULL, position INTEGER NOT NULL
     );

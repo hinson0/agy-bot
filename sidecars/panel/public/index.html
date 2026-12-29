@@ -59,7 +59,11 @@
     </section>
     <footer>
       <form id="composer">
-        <textarea name="content" aria-label="消息" placeholder="写一条消息…" rows="2" required></textarea>
+        <div id="targets" role="listbox" aria-label="选择引用目标" hidden></div>
+        <div id="mentions" aria-label="引用目标" hidden></div>
+        <small id="relayHint" hidden></small>
+        <textarea name="content" aria-label="消息" placeholder="写一条消息，输入 @ 引用分身或会话…" rows="2"
+          aria-autocomplete="list" aria-controls="targets" required></textarea>
         <div class="row">
           <small id="progress" role="status">连接中…</small>
           <button type="button" id="stop" hidden>停止</button>

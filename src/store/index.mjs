@@ -226,6 +226,29 @@ export class Store {
     return appendMessage(this.db, id, content)
   }
 
+  recentMessages(id, limit) {
+    this.getBot(id)
+    return this.db.prepare(`
+      SELECT role, content FROM messages
+      WHERE thread_id=(SELECT id FROM threads WHERE bot_id=?) AND role IN ('user','assistant')
+      ORDER BY rowid DESC LIMIT ?
+    `).all(id, limit).reverse()
+  }
+
+  addReceipt(id, content) {
+    this.getBot(id)
+    return appendMessage(this.db, id, content, 'receipt')
+  }
+
+  queueRelay({ sourceBotId, targetType, targetId, title, message, hopCount }) {
+    const id = randomUUID()
+    this.db.prepare(`
+      INSERT INTO outbox(id,source_bot_id,target_type,target_id,title,message,hop_count,status,created_at)
+      VALUES(?,?,?,?,?,?,?,'queued_offline',?)
+    `).run(id, sourceBotId ?? null, targetType, targetId, redactSecrets(title), redactSecrets(message), hopCount, new Date().toISOString())
+    return id
+  }
+
   engineSessionId(id, engine, cwd) {
     const key = sessionKey(id, engine, cwd)
     return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value

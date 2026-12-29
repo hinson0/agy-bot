@@ -89,7 +89,7 @@ function workDir(store, bot, cwd) {
 
 // 同步占用分身并落盘，HTTP 可立即返回。直接调用 runBotTurn 则等待整轮结束。
 export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.permissionMode,
-  onDelta = () => {}, onEvent = () => {}, signal, env = process.env }) {
+  additionalContext = '', userMessage: savedMessage, onDelta = () => {}, onEvent = () => {}, signal, env = process.env }) {
   signal?.throwIfAborted()
   check(!currentTurn(bot.id, store), '该分身正在回复，请先停止当前回合', 409)
   const driver = getDriver(bot.engine)
@@ -100,7 +100,7 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
   check(!model || !/^-|[\r\n\0]/.test(model), '模型标识无效')
   check(!effort || efforts.includes(effort), '思考档位无效')
   cwd = workDir(store, bot, cwd)
-  const userMessage = store.addMessage(bot.id, prompt)
+  const userMessage = savedMessage ?? store.addMessage(bot.id, prompt)
   const controller = new AbortController()
   const runId = 'run:' + randomUUID()
   const run = { runId, botId: bot.id, root: resolve(store.root), userMessage, controller, text: '' }
@@ -114,7 +114,8 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
     let status = 'completed'
     try {
       event('status', { status: 'running', userMessage })
-      const context = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
+      const baseContext = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
+      const context = [baseContext, additionalContext].filter(Boolean).join('\n\n')
       const input = internalMarker + '\n' + context + '\n\n## 用户消息\n' + userMessage.content
       let masked = false
       const result = await driver.runTurn({

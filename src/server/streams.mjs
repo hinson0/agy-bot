@@ -40,9 +40,9 @@ export function createStreams(store, env) {
     })
   }
 
-  function start(bot, prompt) {
+  function start(bot, prompt, { additionalContext, userMessage } = {}) {
     check(!closing, '工作台正在关闭', 503)
-    const run = startBotTurn({ store, bot, prompt, env, onEvent: publish })
+    const run = startBotTurn({ store, bot, prompt, additionalContext, userMessage, env, onEvent: publish })
     runs.add(run)
     // 错误已通过 SSE 通知订阅者。
     run.completed.then(() => runs.delete(run), () => runs.delete(run))
@@ -61,5 +61,9 @@ export function createStreams(store, env) {
     return Promise.allSettled([...runs].map(run => run.completed))
   }
 
-  return { subscribe, start, closeBot, close }
+  function runBotTurn(options) {
+    return start(options.bot, options.prompt, options)
+  }
+
+  return { subscribe, start, runBotTurn, publish, closeBot, close }
 }
