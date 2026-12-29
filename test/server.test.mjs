@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { get } from 'node:http'
 import { once } from 'node:events'
 import { createPanelServer } from '../src/server/index.mjs'
 
@@ -121,7 +122,7 @@ test('工作台 API 全流程，重启后读回档案、四件套、消息与索
   await api(base + '/memories/' + memory.id, 'DELETE')
   await api(base + '/skills', 'POST', { name: 'terms', content: '# 术语表' })
   await api(base + '/skills/mounted', 'PUT', { mountedSkills: ['terms'] })
-  const { schedules } = await api(base + '/schedules', 'PUT', [{ name: '日检', cron: '0 9 * * *' }])
+  const { schedules } = await api(base + '/schedules', 'PUT', { schedules: [{ name: '日检', cron: '0 9 * * *' }] })
   const { message } = await api(base + '/messages', 'POST', { content: '检查术语' })
   assert.equal(message.role, 'user')
   assert.equal((await api(base + '/mark-read', 'POST')).bot.unreadCount, 0)
@@ -170,4 +171,18 @@ test('从 Sidecar 目录独立启动，优先使用宿主端口，缺少 SDK 仍
     method: 'POST', headers, body: JSON.stringify({ content: '独立模式' })
   })
   assert.equal((await response.json()).message.content, '独立模式')
+})
+
+test('拒绝伪造 Host 和顶层数组，空数组不能清空计划', async t => {
+  const { origin, auth, request, api } = await fixture(t)
+  const response = await new Promise((resolve, reject) => {
+    get(origin + '/api/health', { headers: { ...auth, Host: 'evil.example:' + new URL(origin).port } },
+      resolve).on('error', reject)
+  })
+  response.resume()
+  assert.equal(response.statusCode, 403)
+  const path = '/bots/ci-bot/schedules'
+  await api(path, 'PUT', { schedules: [{ name: '保留', cron: '0 10 * * *' }] })
+  assert.equal((await request('/api' + path, 'PUT', [])).status, 400)
+  assert.equal((await api(path)).schedules.length, 1)
 })

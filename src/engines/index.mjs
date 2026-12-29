@@ -21,7 +21,7 @@ const efforts = ['low', 'medium', 'high', 'xhigh']
 export function registerCliDriver(id, adapter) {
   slug(id)
   check(!drivers.has(id), '引擎已注册')
-  const driver = { id, label: adapter.label || id }
+  const driver = { id, label: adapter.label || id, presets: adapter.presets ?? [] }
   for (const method of ['probe', 'listModels', 'runTurn', 'abortTurn']) {
     check(typeof adapter[method] === 'function', '驱动缺少 ' + method)
     driver[method] = adapter[method].bind(adapter)
@@ -56,10 +56,17 @@ export async function probeEngines(env = process.env, timeout = 4500) {
         info.diagnostic = redactSecrets(status.diagnostic || '引擎不可用，请检查安装和登录状态')
         return info
       }
-      info.models = await Promise.race([driver.listModels(options), expired])
       info.available = true
+      const models = await Promise.race([driver.listModels(options), expired])
+      check(Array.isArray(models), '模型目录无效')
+      info.models = models
     } catch {
-      info.diagnostic = controller.signal.aborted ? '引擎探测超时，请检查网络连接' : '引擎不可用，请检查安装、登录和网络连接'
+      if (info.available) {
+        info.models = driver.presets
+        info.diagnostic = '引擎可用，模型目录读取失败，可使用默认模型或手动输入'
+      } else {
+        info.diagnostic = controller.signal.aborted ? '引擎探测超时，请检查网络连接' : '引擎不可用，请检查安装、登录和网络连接'
+      }
     } finally {
       clearTimeout(timer)
     }
@@ -72,8 +79,11 @@ export function currentTurn(botId, store) {
 }
 
 export function abortBotTurn(botIdOrRunId) {
-  const matching = [...active.values()].filter(item => item.botId === botIdOrRunId)
-  const run = active.get(botIdOrRunId) ?? (matching.length === 1 && matching[0])
+  let run = active.get(botIdOrRunId)
+  if (!run) {
+    const matching = [...active.values()].filter(item => item.botId === botIdOrRunId)
+    if (matching.length === 1) run = matching[0]
+  }
   if (!run) return false
   run.controller.abort()
   return true
@@ -125,7 +135,7 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
         onDelta(chunk) {
           if (controller.signal.aborted || !active.has(runId) || !chunk) return
           // 凭据可能跨多个 delta。命中后停止展示后续原始片段，等完整回复脱敏后替换。
-          const window = run.text.slice(-512) + chunk
+          const window = masked ? '' : run.text.slice(-4096) + chunk
           run.text += chunk
           if (masked) return
           masked = redactSecrets(window) !== window

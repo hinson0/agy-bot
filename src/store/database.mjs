@@ -2,6 +2,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, exists, read, redactSecrets, save, string } from './files.mjs'
 
+export function safeRollback(db) {
+  try {
+    // 早期 Node 22 未提供 isTransaction，回滚本身的错误不应掩盖原异常。
+    if (db.isTransaction !== false) db.exec('ROLLBACK')
+  } catch { /* 保留事务原始错误 */ }
+}
+
 export function openDatabase(path, { initialize = true } = {}) {
   check(exists(path) || initialize, '数据库尚未初始化', 404)
   const db = new DatabaseSync(path)
@@ -46,7 +53,7 @@ export function openDatabase(path, { initialize = true } = {}) {
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
   const runColumns = new Set(db.prepare('PRAGMA table_info(routine_runs)').all().map(column => column.name))
-  for (const column of ['status', 'started_at', 'finished_at', 'webhook_status']) {
+  for (const column of ['status', 'started_at', 'finished_at', 'webhook_status', 'webhook_detail']) {
     if (!runColumns.has(column)) db.exec('ALTER TABLE routine_runs ADD COLUMN ' + column + ' TEXT')
   }
   if (!db.prepare('PRAGMA table_info(inbox)').all().some(column => column.name === 'delivered_at')) {
@@ -86,13 +93,13 @@ export function syncMemory(db, botId, path, input, deletedId) {
       }
     }
     db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, hash)
-    if (current !== doc) save(path, doc)
     db.exec('COMMIT')
-    return doc
   } catch (error) {
-    db.exec('ROLLBACK')
+    safeRollback(db)
     throw error
   }
+  if (current !== doc) save(path, doc)
+  return doc
 }
 
 export function search(db, botId, query = '') {

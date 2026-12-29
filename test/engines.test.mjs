@@ -24,6 +24,7 @@ if (args[0] === '--version') {
 } else if (args[0] === 'login') {
   if (process.env.LOGGED_OUT) process.exit(1)
 } else if (args[0] === 'debug') {
+  if (process.env.NO_MODELS) process.exit(1)
   send({ models: [{ slug: 'model-a' }] })
 } else {
   const input = readFileSync(0, 'utf8').trim()
@@ -32,7 +33,8 @@ if (args[0] === '--version') {
   writeFileSync(join(process.env.TEST_DIR, id + '.json'), JSON.stringify(record))
   const agy = id === 'agy.mjs'
   if (process.env.FAIL) {
-    console.error(process.env.FAIL)
+    console.error('x'.repeat(2500))
+    console.error('诊断 token=' + process.env.FAIL)
     process.exit(2)
   }
   if (process.env.PLAIN) {
@@ -48,6 +50,7 @@ if (args[0] === '--version') {
   if (wait) process.on('SIGTERM', () => {})
   if (agy) {
     send({event:'init', conversation_id:'agy-session'})
+    send({event:'assistant', message:{content:[null,{type:'text',text:42}]}})
     send({event:'step_update', step_update:{step_type:'tool',text_delta:'内部输出'}})
     send({event:'step_update', step_update:{step_type:'agent_response',text_delta:'你'}})
   } else {
@@ -58,7 +61,7 @@ if (args[0] === '--version') {
   await new Promise(resolve => setTimeout(resolve, wait ? 60000 : 15))
   if (agy) {
     send({event:'step_update', step_update:{step_type:'agent_response',text_delta:'好'}})
-    send({event:'result', result:{status:'SUCCESS',response:'你好',conversation_id:'agy-session'}})
+    send({event:'result', result:{status:'SUCCESS',response:'你好',conversation_id:{}}})
   } else {
     send({type:'delta', delta:{text:'好'}})
     send({type:'item.completed',item:{type:'agent_message',text:'你好'}})
@@ -289,12 +292,18 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     assert.equal((await next('message')).message.content, '你好')
     assert.equal((await next('done')).status, 'completed')
     assert.deepEqual(store.messages(bot.id).map(m => m.content), ['等待', '巡检', '你好'])
+    const warning = t.mock.method(console, 'warn', () => {})
     env.FAIL = randomUUID()
     await send('失败')
     await next('status')
     const error = await next('error')
     assert.ok(!error.error.includes(env.FAIL))
     assert.equal((await next('done')).status, 'error')
+    const reconnect = await streamReader(await fetch(base + '/stream', { headers, signal }))
+    assert.equal((await reconnect('status')).error, error.error)
+    const diagnostics = warning.mock.calls.map(call => call.arguments.join(' ')).join('\n')
+    assert.match(diagnostics, /异步回合失败.*诊断 token=\[REDACTED\]/)
+    assert.ok(!diagnostics.includes(env.FAIL))
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
@@ -325,4 +334,72 @@ test('不同数据根下的同名分身独立运行，按分身标识中断不�
   assert.equal(text, '你好')
   assert.ok(abortBotTurn(a.bot.id))
   await assert.rejects(first, { name: 'AbortError' })
+})
+
+test('模型目录失败保留可用状态，驱动拒绝原型属性，异常诊断只保留脱敏尾部', async t => {
+  const { env, bot, store } = fixture(t)
+  const catalog = await probeEngines({ ...env, NO_MODELS: '1' })
+  const item = catalog.find(driver => driver.id === 'codex')
+  assert.equal(item.available, true)
+  assert.match(item.diagnostic, /模型目录/)
+  for (const id of ['agy', 'codex']) {
+    for (const permissionMode of ['constructor', ['full-access']]) {
+      await assert.rejects(getDriver(id).runTurn({ env, permissionMode }), /权限档位/)
+    }
+  }
+  await assert.rejects(getDriver('agy').runTurn({
+    env, permissionMode: 'read-only', cwd: join(env.TEST_DIR, 'missing'), input: '启动检查'
+  }), { code: 'ENOENT' })
+  const FAIL = randomUUID()
+  await assert.rejects(runBotTurn({ store, bot, prompt: '诊断', env: { ...env, FAIL } }), error => {
+    assert.equal(error.code, 2)
+    assert.ok(Buffer.byteLength(error.diagnostic) <= 2048)
+    assert.match(error.diagnostic, /诊断 token=\[REDACTED\]/)
+    assert.ok(!error.diagnostic.includes(FAIL))
+    return true
+  })
+})
+
+test('长 PEM 分片在 SSE 增量、未闭合时重连快照和最终回复中都脱敏', { timeout: 6000 }, async t => {
+  const { env, store, bot } = fixture(t)
+  const release = Promise.withResolvers()
+  const sample = randomUUID()
+  registerCliDriver('fragments', {
+    probe: () => ({ available: true }), listModels: () => [],
+    async runTurn({ onDelta }) {
+      onDelta('说明\n-----BEGIN PRIVATE KEY-----\n')
+      for (let i = 0; i < 12; i++) onDelta('A'.repeat(500) + '\n')
+      onDelta(sample)
+      await release.promise
+      onDelta('\n-----END PRIVATE KEY-----\n结束')
+    },
+    abortTurn: release.resolve
+  })
+  store.updateBot(bot.id, { engine: 'fragments' })
+  const server = createPanelServer(env)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/' + bot.id
+  const options = { signal: AbortSignal.timeout(5000), headers: { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN } }
+  try {
+    const next = await streamReader(await fetch(base + '/stream', options))
+    await next('status')
+    const response = await fetch(base + '/messages', {
+      ...options, method: 'POST', body: JSON.stringify({ content: '检查', stream: true })
+    })
+    assert.equal(response.status, 200)
+    assert.equal((await next('status')).status, 'running')
+    assert.equal((await next('delta')).delta, '[REDACTED]')
+    const reconnect = await streamReader(await fetch(base + '/stream', options))
+    assert.equal((await reconnect('status')).partial, '说明\n[REDACTED]')
+    release.resolve()
+    for (const read of [next, reconnect]) {
+      assert.equal((await read('message')).message.content, '说明\n[REDACTED]\n结束')
+      assert.equal((await read('done')).status, 'completed')
+    }
+    assert.ok(!JSON.stringify(store.messages(bot.id)).includes(sample))
+  } finally {
+    release.resolve()
+    await new Promise(resolve => server.close(resolve))
+  }
 })

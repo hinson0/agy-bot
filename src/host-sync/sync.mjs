@@ -8,6 +8,7 @@ export function getSyncRoot(env = process.env) {
 }
 
 const marker = '<!-- agy-bot:managed -->'
+const policies = { 'read-only': 'off', 'workspace-write': 'sandbox', 'full-access': 'auto' }
 const ownedName = /^bot-[a-z0-9][a-z0-9_-]{0,63}\.md$/
 
 function managed(text) {
@@ -26,7 +27,8 @@ function document(kind, bot, store) {
   const intro = `以「${name}」的身份借用当前聊天的工作目录，只回复本轮，不更改主智能体或会话绑定。遵守 ${bot.permissionMode} 和当前聊天中更严格的权限限制。`
   const fields = kind === 'rules'
     ? ['trigger: manual', 'description: ' + description]
-    : ['name: bot-' + bot.id, 'description: ' + description, 'mainAgent: true', 'subagent: true', 'commandExecutionPolicy: auto']
+    : ['name: bot-' + bot.id, 'description: ' + description, 'mainAgent: true', 'subagent: true',
+        'commandExecutionPolicy: ' + policies[bot.permissionMode]]
   const body = kind === 'rules'
     ? `使用 @${bot.id} 或 @${name} 点名。\n${intro}`
     : `${intro}\n\n## 人设摘要\n${summary(store.soul(bot.id), 480) || '遵循当前聊天的指令和权限。'}`

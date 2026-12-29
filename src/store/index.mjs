@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, renameSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
-import { appendMessage, openDatabase, search, syncMemory } from './database.mjs'
+import { appendMessage, openDatabase, safeRollback, search, syncMemory } from './database.mjs'
 import { validatePlan } from '../scheduler/config.mjs'
 
 export { getDataDir, redactSecrets }
@@ -34,20 +34,22 @@ function botConfig(input, current) {
   }
 }
 
-function schedules(items) {
+function schedules(items, options, fromDisk = false) {
   check(Array.isArray(items), '定时巡检应为数组')
   const ids = new Set()
   return items.map(item => {
-    check(item && typeof item === 'object', '定时巡检格式无效')
+    check(item && typeof item === 'object' && !Array.isArray(item), '定时巡检格式无效')
+    if (fromDisk) string(item.id, true)
     const { id = randomUUID(), enabled = false } = item
     check(!ids.has(string(id, true)) && typeof enabled === 'boolean', '计划标识重复或启用状态无效')
     ids.add(id)
-    return { id, enabled, ...validatePlan(item) }
+    return { id, enabled, ...validatePlan(item, options) }
   })
 }
 
 export class Store {
-  constructor(dataDir = getDataDir(), { initialize = true } = {}) {
+  constructor(dataDir = getDataDir(), { initialize = true, allowLoopbackWebhook = false } = {}) {
+    this.webhookOptions = { allowLoopbackWebhook }
     this.root = join(dataDir, 'bots')
     this.profile = join(dataDir, 'USER.md')
     if (!initialize) {
@@ -64,7 +66,9 @@ export class Store {
         if (!readdirSync(this.root).length) this.createBot(seed)
         this.db.prepare("INSERT INTO meta VALUES('initialized','1')").run()
       }
-      for (const bot of this.listBots()) this.memoryDoc(bot.id)
+      for (const id of this.botIds()) {
+        if (exists(this.path(id, 'bot.json'))) this.memoryDoc(id)
+      }
     } catch (error) {
       this.close()
       throw error
@@ -74,11 +78,23 @@ export class Store {
   close() { this.db.close() }
 
   consumeInbox() {
-    if (!this.db.prepare('SELECT 1 FROM inbox WHERE delivered_at IS NULL LIMIT 1').get()) return []
-    // 带条件的单条写入同时取回本次领取的行，多个普通聊天并发时只有一个能领取。
-    return this.db.prepare(`
-      UPDATE inbox SET delivered_at=? WHERE delivered_at IS NULL RETURNING bot_id, content
-    `).all(new Date().toISOString())
+    const count = this.db.prepare('SELECT count(*) AS n FROM inbox WHERE delivered_at IS NULL')
+    if (!count.get().n) return { rows: [], remaining: 0 }
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const rows = this.db.prepare(`
+        SELECT id, bot_id, content FROM inbox WHERE delivered_at IS NULL ORDER BY rowid LIMIT 3
+      `).all()
+      const deliver = this.db.prepare('UPDATE inbox SET delivered_at=? WHERE id=? AND delivered_at IS NULL')
+      const timestamp = new Date().toISOString()
+      for (const row of rows) deliver.run(timestamp, row.id)
+      const remaining = count.get().n
+      this.db.exec('COMMIT')
+      return { rows, remaining }
+    } catch (error) {
+      safeRollback(this.db)
+      throw error
+    }
   }
 
   userProfile(content) {
@@ -94,12 +110,20 @@ export class Store {
 
   getBot(id) {
     const bot = JSON.parse(read(this.path(id, 'bot.json')))
-    check(bot.id === id, '分身标识不匹配')
-    return bot
+    check(bot?.id === id, '分身标识不匹配')
+    const normalized = botConfig({}, bot)
+    normalized.updatedAt = bot.updatedAt ?? normalized.createdAt
+    if (!Number.isSafeInteger(bot.unreadCount) || bot.unreadCount < 0) normalized.unreadCount = 0
+    return normalized
+  }
+
+  botIds() {
+    // 只枚举目录，调度器在各自的错误边界内读取分身配置。
+    return folders(this.root).filter(id => !id.startsWith('.'))
   }
 
   listBots() {
-    return folders(this.root).filter(id => exists(this.path(id, 'bot.json'))).map(id => this.getBot(id))
+    return this.botIds().filter(id => exists(this.path(id, 'bot.json'))).map(id => this.getBot(id))
   }
 
   createBot(input) {
@@ -116,7 +140,7 @@ export class Store {
       this.memoryDoc(bot.id, input.memoryDoc ?? '')
       return bot
     } catch (error) {
-      rmSync(dir, { recursive: true, force: true })
+      try { rmSync(dir, { recursive: true, force: true }) } catch { console.warn('[Agy Bot] 创建失败后目录清理异常') }
       throw error
     }
   }
@@ -140,20 +164,29 @@ export class Store {
 
   deleteBot(id) {
     this.getBot(id)
+    const dir = join(this.root, id)
+    const trash = join(this.root, '.trash-' + randomUUID())
+    let moved = false
     this.db.exec('BEGIN IMMEDIATE')
     try {
+      renameSync(dir, trash)
+      moved = true
       for (const table of ['threads', 'memories', 'routine_runs', 'inbox']) {
         this.db.prepare('DELETE FROM ' + table + ' WHERE bot_id=?').run(id)
       }
+      this.db.prepare("DELETE FROM outbox WHERE source_bot_id=? OR (target_type='bot' AND target_id=?)").run(id, id)
       this.db.prepare('DELETE FROM meta WHERE key=?').run('memory:' + id)
       this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('engineSessionId:' + id + ':*')
       this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('routine:' + id + ':*')
-      rmSync(join(this.root, id), { recursive: true })
       this.db.exec('COMMIT')
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      safeRollback(this.db)
+      if (moved) {
+        try { renameSync(trash, dir) } catch { console.warn('[Agy Bot] 删除回滚时目录恢复失败', id) }
+      }
       throw error
     }
+    try { rmSync(trash, { recursive: true, force: true }) } catch { console.warn('[Agy Bot] 废纸篓目录清理失败', id) }
   }
 
   soul(id, content) {
@@ -166,8 +199,9 @@ export class Store {
     return syncMemory(this.db, id, this.path(id, 'MEMORY.md'), content, deletedId)
   }
 
-  memories(id, query) {
-    this.memoryDoc(id)
+  memories(id, query, { sync = true } = {}) {
+    if (sync) this.memoryDoc(id)
+    else this.getBot(id)
     return search(this.db, id, query)
   }
 
@@ -189,12 +223,13 @@ export class Store {
   skillDoc(id, name) {
     const dir = this.path(id, 'skills')
     const folder = join(dir, slug(name))
-    check(exists(dir) && exists(folder), '巡检关联的专属技能不存在', 404)
+    check(exists(dir) && exists(folder), '专属技能不存在', 404)
     return read(join(folder, 'SKILL.md'))
   }
 
   skills(id) {
-    const dir = directory(this.path(id, 'skills'))
+    const dir = this.path(id, 'skills')
+    if (!exists(dir)) return []
     return folders(dir).map(name => {
       const content = this.skillDoc(id, name)
       const summary = content.split(/\r?\n/).find(line => line.trim() && line !== '---') ?? ''
@@ -213,8 +248,10 @@ export class Store {
 
   schedules(id, items) {
     const path = this.path(id, 'schedules.json')
-    if (items !== undefined) saveJson(path, schedules(items))
-    return JSON.parse(read(path))
+    if (items === undefined) return schedules(JSON.parse(read(path)), this.webhookOptions, true)
+    const plans = schedules(items, this.webhookOptions)
+    saveJson(path, plans)
+    return plans
   }
 
   messages(id) {
@@ -253,6 +290,18 @@ export class Store {
     return id
   }
 
+  listOutbox() {
+    return this.db.prepare(`
+      SELECT id, source_bot_id AS sourceBotId, target_type AS targetType, target_id AS targetId,
+        title, message, hop_count AS hopCount, status, created_at AS createdAt
+      FROM outbox ORDER BY rowid DESC
+    `).all()
+  }
+
+  deleteOutbox(id) {
+    check(this.db.prepare('DELETE FROM outbox WHERE id=?').run(id).changes, '待发记录不存在', 404)
+  }
+
   engineSessionId(id, engine, cwd) {
     const key = sessionKey(id, engine, cwd)
     return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value
@@ -270,17 +319,17 @@ export class Store {
       this.db.exec('COMMIT')
       return message
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      safeRollback(this.db)
       throw error
     }
   }
 }
 
-export function compileBotContext({ dataDir, botId, query, store: existing, fallbackTerms = [] }) {
-  const store = existing ?? new Store(dataDir)
+export function compileBotContext({ dataDir, botId, query, store: existing, fallbackTerms = [], sync = true }) {
+  const store = existing ?? new Store(dataDir, { initialize: sync })
   try {
     const { mountedSkills } = store.getBot(botId)
-    const matches = store.memories(botId, query)
+    const matches = store.memories(botId, query, { sync })
     if (!matches.length) {
       for (const term of fallbackTerms) {
         matches.push(...search(store.db, botId, term))
@@ -289,7 +338,7 @@ export function compileBotContext({ dataDir, botId, query, store: existing, fall
     }
     const notes = [...new Set(matches.map(row => row.content))].slice(0, 8)
     const skills = store.skills(botId).filter(skill => mountedSkills.includes(skill.name))
-      .map(skill => `skills/${skill.name}/SKILL.md — ${skill.summary}`)
+      .map(skill => `${resolve(store.path(botId, 'skills'), skill.name, 'SKILL.md')} — ${skill.summary}`)
     return [
       '## 全局用户档案\n' + store.userProfile(), '## 人设\n' + store.soul(botId),
       '## 私有记忆\n' + notes.join('\n\n'), '## 专属技能\n' + skills.join('\n')

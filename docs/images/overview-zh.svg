@@ -5,7 +5,7 @@
 <rect width="1200" height="720" fill="#f6f6fb"/>
 <text x="48" y="48" font-size="22" font-weight="740" fill="#584acc" text-anchor="start">Agy Bot</text>
 <text x="48" y="96" font-size="36" font-weight="720" fill="#232438" text-anchor="start">常驻分身与定时巡检</text>
-<text x="1152" y="92" font-size="17" font-weight="500" fill="#595b74" text-anchor="end">Antigravity    /    v0.1</text>
+<text x="1152" y="92" font-size="17" font-weight="500" fill="#595b74" text-anchor="end">Antigravity    /    v0.1.0</text>
 <line x1="352" y1="204" x2="444" y2="204" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
 <line x1="752" y1="180" x2="844" y2="180" stroke="#565571" stroke-width="2" marker-end="url(#overview-zh-arrow)"/>
 <text x="798" y="170" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">@ 会话</text>

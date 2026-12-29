@@ -21,6 +21,7 @@ let state
 let bot
 let generation = 0
 let engines
+let engineError = ''
 let source
 let running
 let saving = false
@@ -46,8 +47,18 @@ function requestApi(path, method = 'GET', data, signal) {
 
 async function api(path, method, data) {
   const response = await requestApi(path, method, data)
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error)
+  let result
+  try { result = await response.json() } catch {
+    throw new Error('工作台返回了无效响应（HTTP ' + response.status + '）')
+  }
+  if (!response.ok) throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), { status: response.status })
+  const sync = path === '/sync-host' ? result : result?.sync
+  if (sync) {
+    const warning = $('#syncWarning')
+    warning.hidden = sync.ok
+    warning.textContent = sync.ok ? '' : '宿主同步失败。' + (sync.errors?.[0] || '请检查插件目录权限。')
+    if (!sync.ok) notify(warning.textContent)
+  }
   return result
 }
 
@@ -230,8 +241,8 @@ function renderRuntime() {
   options('model', [['default', '默认'], ...(driver?.models || []).map(id => [id, id]), ['', '手动输入…']], bot.model || 'default')
   options('effort', [['default', '默认'], ...(driver?.efforts || []).map(id => [id, id])], bot.effort || 'default')
   options('permissionMode', Object.entries(permissions), bot.permissionMode)
-  if (engines && !driver?.available) {
-    $('#diagnostic').textContent = driver?.diagnostic || '未检测到该引擎，请切换或检查安装。'
+  if (engineError || driver?.diagnostic || engines && !driver?.available) {
+    $('#diagnostic').textContent = engineError || driver?.diagnostic || '未检测到该引擎，请切换或检查安装。'
   }
   controls()
 }
@@ -290,19 +301,34 @@ function progress(text, failed = false) {
 // 此时通过 SDK 读取同一条 SSE 流，令牌始终不进入 URL。
 async function readHostStream(path, signal, receive) {
   const response = await requestApi(path, 'GET', undefined, signal)
-  if (!response.ok || !response.body) throw new Error('连接失败')
+  if (!response.ok || !response.body) throw Object.assign(new Error('连接失败'), { status: response.status })
   let buffer = ''
+  let type = ''
+  let lines = []
+  function line(value) {
+    if (!value) {
+      if (lines.length) receive({ type: type || 'message', data: lines.join('\n') })
+      type = ''
+      lines = []
+      return
+    }
+    if (value.startsWith(':')) return
+    const colon = value.indexOf(':')
+    const field = colon === -1 ? value : value.slice(0, colon)
+    const body = colon === -1 ? '' : value.slice(colon + 1).replace(/^ /, '')
+    if (field === 'event') type = body
+    if (field === 'data') lines.push(body)
+  }
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
     buffer += chunk
     let end
-    while ((end = buffer.indexOf('\n\n')) !== -1) {
-      const frame = buffer.slice(0, end)
-      buffer = buffer.slice(end + 2)
-      if (frame.startsWith(':')) continue
-      const [event, data] = frame.split('\n')
-      receive({ type: event.slice(7), data: data.slice(6) })
+    while ((end = buffer.search(/[\r\n]/)) !== -1) {
+      if (buffer[end] === '\r' && end === buffer.length - 1) break
+      line(buffer.slice(0, end))
+      buffer = buffer.slice(end + (buffer.startsWith('\r\n', end) ? 2 : 1))
     }
   }
+  if (buffer.endsWith('\r')) line(buffer.slice(0, -1))
 }
 
 function connectStream() {
@@ -313,30 +339,45 @@ function connectStream() {
   if (!bot) return
   progress('正在连接…')
   const path = '/bots/' + bot.id + '/stream'
-  const events = new EventSource('/api' + path)
   const controller = new AbortController()
-  const stream = { close() { events.close(); controller.abort() } }
-  source = stream
+  const { signal } = controller
+  let events
+  let timer
+  let delay = 500
+  let connectedAt
   let draft
-  function receive(event) {
-    if (source !== stream) return
-    if (!event.data) {
-      connected = false
-      progress('连接中断，正在重连…', true)
-      controls()
-      if (events.readyState === EventSource.CLOSED) {
-        events.close()
-        const failed = () => {
-          if (controller.signal.aborted) return
-          connected = false
-          progress('连接失败，请重新打开工作台', true)
-          controls()
-        }
-        readHostStream(path, controller.signal, receive).then(failed, failed)
-      }
+  const stream = { close() { clearTimeout(timer); events?.close(); controller.abort() } }
+  source = stream
+  function reconnect(error) {
+    if (signal.aborted || source !== stream) return
+    connected = false
+    controls()
+    if ([401, 403].includes(error?.status)) {
+      progress('连接未获授权，请重新打开工作台', true)
       return
     }
-    const data = JSON.parse(event.data)
+    progress('连接中断，正在重连…', true)
+    clearTimeout(timer)
+    if (connectedAt && Date.now() - connectedAt >= 15000) delay = 500
+    connectedAt = undefined
+    timer = setTimeout(openHostStream, delay)
+    delay = Math.min(delay * 2, 15000)
+  }
+  function openHostStream() {
+    if (signal.aborted) return
+    readHostStream(path, signal, receive).then(() => reconnect(), reconnect)
+  }
+  function receive(event) {
+    if (source !== stream || signal.aborted) return
+    if (event.type === 'error' && event.data === undefined) {
+      events?.close()
+      reconnect(event)
+      return
+    }
+    if (!event.data) return
+    let data
+    try { data = JSON.parse(event.data) } catch { return }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return
     if (event.type === 'routine') {
       const item = state.bots.find(item => item.id === data.botId)
       if (item) item.unreadCount = data.unreadCount
@@ -344,22 +385,26 @@ function connectStream() {
       renderContacts()
       return
     }
-    if (event.type === 'receipt') return appendMessage(data.message)
+    if (event.type === 'receipt') return data.message && appendMessage(data.message)
     if (event.type !== 'status' && running !== data.runId) return
     switch (event.type) {
       case 'status':
+        connectedAt ??= Date.now()
         connected = true
         running = data.runId
-        if (data.messages) renderMessages(data.messages)
+        if (Array.isArray(data.messages)) renderMessages(data.messages)
         else if (data.userMessage) appendMessage(data.userMessage)
         draft = running && appendMessage({ role: 'assistant streaming', content: data.partial || '' })
-        progress(running ? '正在回复…' : 'Enter 发送，Shift + Enter 换行')
+        if (data.error) progress(data.error, true)
+        else progress(running ? '正在回复…' : 'Enter 发送，Shift + Enter 换行')
         break
       case 'delta':
+        if (!draft?.firstChild || typeof data.delta !== 'string') return
         draft.firstChild.append(document.createTextNode(data.delta))
         $('#history').scrollTop = $('#history').scrollHeight
         break
       case 'message':
+        if (typeof data.message?.content !== 'string') return
         draft?.remove()
         draft = undefined
         appendMessage(data.message)
@@ -369,17 +414,23 @@ function connectStream() {
         break
       case 'done':
         draft?.remove()
+        draft = undefined
         running = undefined
         if (data.status !== 'error') progress(data.status === 'aborted' ? '已停止' : '回复完成')
         break
     }
     controls()
   }
+  if (token || window.sidecar?.fetch) return openHostStream()
+  events = new EventSource('/api' + path)
   for (const type of ['status', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 async function load(id) {
-  state = await api('/bootstrap')
+  const run = ++generation
+  const next = await api('/bootstrap')
+  if (run !== generation) return
+  state = next
   await selectBot(state.bots.find(item => item.id === id) || state.bots[0])
 }
 
@@ -410,6 +461,7 @@ async function selectBot(item) {
   renderSkills(catalog)
   if (bot.unreadCount) {
     await api(base + '/mark-read', 'POST')
+    if (run !== generation || item !== bot) return
     item.unreadCount = 0
   }
   renderContacts()
@@ -457,9 +509,13 @@ function renderMentions() {
             renderMentions()
           }).catch(error => {
             if (mentions.get(key) !== target || target.mode !== 'relay') return
-            target.mode = 'read'
+            if (target.type === 'session' && error.status === 404) {
+              target.preview = '暂无可读消息，仍可传话'
+            } else {
+              target.mode = 'read'
+              notify(error.message)
+            }
             renderMentions()
-            notify(error.message)
           })
       }
       renderMentions()
@@ -600,7 +656,7 @@ composerInput.onkeydown = event => {
       return
     }
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     $('#composer').requestSubmit()
   }
@@ -729,7 +785,7 @@ function checkSettings(plan) {
 function runLabel(run) {
   const status = statuses[run.status] || run.status
   const webhook = { pending: '投递中', failed: '投递失败', success: '已投递' }[run.webhookStatus]
-  return [status, new Date(run.timestamp).toLocaleString(), webhook].filter(Boolean).join(' · ')
+  return [status, new Date(run.timestamp).toLocaleString(), webhook, run.webhookDetail].filter(Boolean).join(' · ')
 }
 
 function showRun(run) {
@@ -829,7 +885,10 @@ function renderPlans({ schedules: items, latestRuns }) {
     })
     on(records, 'click', async () => {
       if (!history.hidden) { history.hidden = true; return }
+      const active = bot
+      const selected = generation
       const { runs } = await botApi(base + '/runs')
+      if (selected !== generation || active !== bot || !history.isConnected) return
       history.replaceChildren()
       for (const row of runs) history.append(element('b', runLabel(row)), element('p', row.summary))
       if (!runs.length) history.append(element('small', '暂无运行记录'))
@@ -851,8 +910,8 @@ load().catch(error => notify(error.message))
 api('/engines').then(result => {
   engines = result.engines
   renderRuntime()
-}).catch(() => {
-  engines = []
+}).catch(error => {
+  engineError = '引擎探测请求失败。' + error.message
   renderRuntime()
 })
 window.addEventListener('pagehide', () => source?.close())

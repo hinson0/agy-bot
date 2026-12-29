@@ -4,6 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSy
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { saveJson } from '../src/store/files.mjs'
+import { safeRollback } from '../src/store/database.mjs'
+import { recordRun } from '../src/scheduler/history.mjs'
 import { Store, compileBotContext, getDataDir, redactSecrets } from '../src/store/index.mjs'
 
 function fixture(t) {
@@ -83,7 +86,7 @@ test('人设、技能、计划与上下文隔离', t => {
   assert.deepEqual(store.schedules(botId), [plan])
   assert.throws(() => store.schedules(botId, [plan, plan]))
   const context = compileBotContext({ dataDir, botId, query: '巡检' })
-  for (const text of ['简短回复', '只读核对', '巡检报告', 'skills/inspect/SKILL.md', '检查步骤']) {
+  for (const text of ['简短回复', '只读核对', '巡检报告', join(botDir, 'skills', 'inspect', 'SKILL.md'), '检查步骤']) {
     assert.ok(context.includes(text))
   }
   assert.doesNotMatch(context, /保密内容|未挂载|构建成功|先看日志/)
@@ -122,4 +125,61 @@ test('私钥、令牌和常见凭据在写入原件、索引和消息前遮蔽',
   assert.ok(!readFileSync(join(botDir, 'MEMORY.md'), 'utf8').includes(sample))
   assert.equal(store.memories('ci-bot', sample).length, 0)
   assert.ok(!store.messages('ci-bot')[0].content.includes(sample))
+})
+
+test('配置凭据不落盘，创建中途失败不遗留分身目录', t => {
+  const { dataDir, store } = fixture(t)
+  const path = join(dataDir, 'config.json')
+  const sample = randomUUID()
+  assert.throws(() => saveJson(path, { apiKey: sample }), /凭据/)
+  assert.ok(!existsSync(path))
+  assert.throws(() => store.createBot({ id: 'bad', name: '无效', schedules: [
+    { name: '失败', cron: '0 9 * * *', prompt: 'token=' + sample }
+  ] }), /凭据/)
+  assert.ok(!existsSync(join(dataDir, 'bots', 'bad')))
+  assert.deepEqual(store.listBots().map(bot => bot.id), ['ci-bot'])
+})
+
+test('磁盘配置校验与未读归一化，拒绝错误的权限、技能和计划', t => {
+  const { store, botDir } = fixture(t)
+  const bot = store.getBot('ci-bot')
+  const rewrite = patch => writeFileSync(join(botDir, 'bot.json'), JSON.stringify({ ...bot, ...patch }))
+  rewrite({ unreadCount: -1.5 })
+  assert.equal(store.getBot(bot.id).unreadCount, 0)
+  rewrite({ mountedSkills: 'x' })
+  assert.throws(() => store.getBot(bot.id), /数组/)
+  rewrite({ permissionMode: 'root' })
+  assert.throws(() => store.getBot(bot.id), /权限/)
+  writeFileSync(join(botDir, 'schedules.json'), '{}')
+  assert.throws(() => store.schedules(bot.id), /数组/)
+})
+
+test('模拟提交失败时恢复分身目录、记忆和未读数，回滚错误不覆盖原始异常', t => {
+  const { store, botDir } = fixture(t)
+  const id = 'ci-bot'
+  const original = store.memoryDoc(id)
+  store.addMessage(id, '仍可读取')
+  const exec = store.db.exec.bind(store.db)
+  const failure = new Error('模拟提交失败')
+  const stub = t.mock.method(store.db, 'exec', sql => {
+    if (sql === 'COMMIT') throw failure
+    exec(sql)
+    if (sql === 'ROLLBACK') throw new Error('模拟回滚异常')
+  })
+  const failed = action => assert.throws(action, error => error === failure)
+  failed(() => store.deleteBot(id))
+  assert.ok(existsSync(join(botDir, 'bot.json')))
+  assert.equal(store.messages(id)[0].content, '仍可读取')
+  failed(() => store.memoryDoc(id, '不应覆盖原文'))
+  assert.equal(readFileSync(join(botDir, 'MEMORY.md'), 'utf8'), original)
+  failed(() => recordRun(store, {
+    id: randomUUID(), botId: id, scheduleId: 'demo', status: 'success', summary: '结果',
+    startedAt: 'start', timestamp: 'end', webhookStatus: null
+  }, { notify: true, scheduleName: '检查' }))
+  assert.equal(store.getBot(id).unreadCount, 0)
+  assert.equal(store.db.prepare('SELECT count(*) n FROM inbox').get().n, 0)
+  stub.mock.restore()
+  const idle = { isTransaction: false, exec: t.mock.fn() }
+  safeRollback(idle)
+  assert.equal(idle.exec.mock.callCount(), 0)
 })

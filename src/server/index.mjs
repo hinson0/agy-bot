@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Store, getDataDir } from '../store/index.mjs'
+import { Store, getDataDir, redactSecrets } from '../store/index.mjs'
 import { check } from '../store/files.mjs'
 import { api } from './api.mjs'
 import { createStreams } from './streams.mjs'
@@ -106,20 +106,28 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host, scheduler })
       if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {
-      if (res.headersSent) return res.destroy()
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
+      if (status >= 500) console.error('[Agy Bot] 服务端异常', req.method, redactSecrets(String(error.code ?? error.name)))
+      if (res.headersSent) return res.destroy()
       send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
     }
   })
   server.once('listening', scheduler.start)
   const close = server.close.bind(server)
   server.close = callback => {
-    const drained = Promise.all([scheduler.stop(), streams.close()])
-    return close(error => {
-      drained.then(() => {
-        store.close()
+    const drained = Promise.allSettled([scheduler.stop(), streams.close()])
+    return close(async error => {
+      try {
+        const results = await drained
+        error ??= results.find(item => item.status === 'rejected')?.reason
+      } finally {
+        try {
+          store.close()
+        } catch (failure) {
+          error ??= failure
+        }
         callback?.(error)
-      })
+      }
     })
   }
   return server

@@ -6,6 +6,10 @@ import { internalMarker } from '../host-sync/internal.mjs'
 
 const sessionId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 
+function warnIO(error) {
+  if (error.code !== 'ENOENT') console.warn('[Agy Bot] 会话日志读取失败', redactSecrets(String(error.code ?? error.name)))
+}
+
 export function validateTarget(targetType, targetId) {
   check(targetType === 'bot' || targetType === 'session', '目标类型无效')
   if (targetType === 'bot') return slug(targetId)
@@ -32,7 +36,7 @@ function transcript(root, id) {
     const path = join(dir, 'transcript.jsonl')
     const stat = lstatSync(path)
     if (stat.isFile() && stat.size) return { id, path, size: stat.size, updatedAt: stat.mtime.toISOString() }
-  } catch { /* 目录可能已删除或不可读 */ }
+  } catch (error) { warnIO(error) }
 }
 
 function bodyText(value) {
@@ -60,6 +64,7 @@ function readLog(file, head = false) {
   const fd = openSync(file.path, 'r')
   let bytes
   try { bytes = readSync(fd, buf, 0, length, offset) } finally { closeSync(fd) }
+  if (head && buf.subarray(0, bytes).includes(internalMarker)) return { internal: true, turns: [] }
   const turns = []
   let title = ''
   for (const line of buf.toString('utf8', 0, bytes).split('\n')) {
@@ -75,6 +80,7 @@ function readLog(file, head = false) {
     turns.push({ role, content: role === 'tool' ? redactSecrets(content).slice(0, 600) : content })
     if (head && role === 'user') break
   }
+  if (head && !turns.some(row => row.role === 'user')) return { unverified: true, turns: [] }
   return { title, turns }
 }
 
@@ -90,7 +96,7 @@ export function listMentionTargets({ store, brainDirs, env, currentBotId, query 
   const files = new Map()
   for (const root of roots(brainDirs, env)) {
     let entries
-    try { entries = readdirSync(root, { withFileTypes: true }) } catch { continue }
+    try { entries = readdirSync(root, { withFileTypes: true }) } catch (error) { warnIO(error); continue }
     for (const entry of entries) {
       if (!entry.isDirectory() || !sessionId.test(entry.name) || files.has(entry.name)) continue
       const file = transcript(root, entry.name)
@@ -107,7 +113,7 @@ export function listMentionTargets({ store, brainDirs, env, currentBotId, query 
       const name = preview(title) || summary
       const { id, updatedAt } = file
       if (matches(id, name, summary)) sessions.push({ type: 'session', id, conversationId: id, name, title: name, summary, updatedAt })
-    } catch { /* 单个日志不可读，不影响其余候选 */ }
+    } catch (error) { warnIO(error) }
   }
   return { bots, sessions }
 }
@@ -118,10 +124,14 @@ function sessionTurns(id, dirs) {
     if (!file) continue
     try {
       const head = readLog(file, true)
-      if (head.internal) break
+      check(!head.internal, '内部会话不可引用', 403)
+      if (head.unverified) break
       const { turns } = readLog(file)
       if (turns.length) return turns
-    } catch { /* 尝试其他已配置目录 */ }
+    } catch (error) {
+      if (error.status) throw error
+      warnIO(error)
+    }
   }
   check(false, '目标会话不存在或没有可读取的消息', 404)
 }
@@ -133,7 +143,7 @@ export function readTargetContext({ store, targetType, targetId, brainDirs, env,
   const available = targetType === 'bot' ? store.recentMessages(targetId, limit + 1) :
     sessionTurns(targetId, roots(brainDirs, env))
   const rows = available.slice(-limit)
-  // 先脱敏再截断。转义尖括号，防止目标文本伪造围栏；预算仅计算引用正文。
+  // maxChars 限制脱敏、转义后的摘要（含角色、引号与换行），不含外围声明与围栏。
   const text = rows.map(({ role, content }) => role + ' ' + JSON.stringify(redactSecrets(content))
     .replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')).join('\n')
   const summary = text.slice(-Math.min(maxChars, 6000))

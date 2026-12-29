@@ -70,10 +70,11 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     assert.match(JSON.parse(read(rule).split('\n')[2].slice('description: '.length)), /审阅 "甲" --- 假字段: 值（agy\/read-only）/)
     assert.match(read(rule), /核对术语/)
     assert.match(read(rule), /@writer/)
-    assert.match(read(agent), /^---\nname: bot-writer\ndescription: ".*"\nmainAgent: true\nsubagent: true\ncommandExecutionPolicy: auto\n---\n/)
+    assert.match(read(agent), /^---\nname: bot-writer\ndescription: ".*"\nmainAgent: true\nsubagent: true\ncommandExecutionPolicy: off\n---\n/)
     assert.match(read(agent), /先读原文/)
     const renamed = await call('/bots/writer', 'PATCH', { name: '编辑', engine: 'codex', permissionMode: 'workspace-write' })
     assert.ok(renamed.sync.ok)
+    assert.match(read(agent), /commandExecutionPolicy: sandbox/)
     for (const file of [rule, agent]) {
       assert.match(read(file), /编辑（codex\/workspace-write）/)
       assert.doesNotMatch(read(file), /审阅/)
@@ -81,6 +82,8 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     await call('/bots/writer/soul', 'PUT', { content: '只核验引用' })
     assert.match(read(agent), /只核验引用/)
     assert.doesNotMatch(read(agent), /先读原文/)
+    await call('/bots/writer', 'PATCH', { permissionMode: 'full-access' })
+    assert.match(read(agent), /commandExecutionPolicy: auto/)
     rmSync(agent)
     assert.equal((await fetch(origin + '/api/sync-host', { method: 'POST' })).status, 401)
     assert.equal((await fetch(origin + '/api/sync-host', { method: 'POST', headers: { ...headers, Origin: 'null' } })).status, 403)
@@ -209,7 +212,7 @@ test('旧收件箱迁移、内部会话跳过、合并客串与不可信摘要�
   }
 })
 
-test('多个普通聊天并发调用，整批提醒只被一个 Hook 领取', async t => {
+test('多个普通聊天并发领取，单批至多三条且每条只展示一次', async t => {
   const { data, invoke } = sandbox(t)
   const store = new Store(data)
   try {
@@ -218,11 +221,51 @@ test('多个普通聊天并发调用，整批提醒只被一个 Hook 领取', as
     const input = { invocationNum: 0, lastUserInput: '早上好' }
     const results = await Promise.all(Array.from({ length: 5 }, () => invoke(input)))
     const delivered = results.filter(result => result.injectSteps)
-    assert.equal(delivered.length, 1)
-    assert.match(messages(delivered[0])[0], /5 条未读巡检提醒/)
+    assert.equal(delivered.length, 2)
+    const combined = delivered.flatMap(messages).join('\n')
+    assert.match(combined, /剩余未读 2 条/)
+    for (let i = 0; i < 5; i++) assert.equal(combined.split('巡检结果 ' + i).length, 2)
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM inbox WHERE delivered_at IS NULL').get().n, 0)
     assert.deepEqual(await invoke(input), {})
   } finally {
     store.close()
   }
+})
+
+test('持有写锁和未读提醒时仍能只读客串，外部手改的记忆不写回索引', async t => {
+  const { data, invoke } = sandbox(t)
+  const store = new Store(data)
+  try {
+    store.memoryDoc('ci-bot', '索引里的构建报告')
+    writeFileSync(store.path('ci-bot', 'MEMORY.md'), '手动保存新稿')
+    store.db.exec("INSERT INTO inbox(id,content) VALUES('one','待领取')")
+    store.db.exec('BEGIN IMMEDIATE')
+    const input = { invocationNum: 0, lastUserInput: '@ci-bot 构建' }
+    const [guest] = messages(await invoke(input))
+    assert.match(guest, /优先委派已同步的子代理 bot-ci-bot/)
+    assert.match(guest, /索引里的构建报告/)
+    store.db.exec('COMMIT')
+    assert.equal(store.db.prepare('SELECT delivered_at FROM inbox').get().delivered_at, null)
+    const steps = messages(await invoke(input))
+    assert.match(steps[0], /索引里的构建报告/)
+    assert.match(steps[1], /待领取/)
+    assert.equal(store.memories('ci-bot', '新稿', { sync: false }).length, 0)
+  } finally { store.close() }
+})
+
+test('五条未读分两次展示，不提前消费第四、五条', async t => {
+  const { data, invoke } = sandbox(t)
+  const store = new Store(data)
+  try {
+    for (let i = 1; i <= 5; i++) store.db.prepare('INSERT INTO inbox(id,content) VALUES(?,?)').run(String(i), '报告' + i)
+    const input = { invocationNum: 0 }
+    const [first] = messages(await invoke(input))
+    assert.match(first, /剩余未读 2 条/)
+    assert.doesNotMatch(first, /报告[45]/)
+    assert.deepEqual(store.db.prepare('SELECT id FROM inbox WHERE delivered_at IS NULL ORDER BY rowid').all().map(row => row.id), ['4', '5'])
+    const [second] = messages(await invoke(input))
+    assert.match(second, /报告4[\s\S]*报告5/)
+    assert.match(second, /剩余未读 0 条/)
+    assert.deepEqual(await invoke(input), {})
+  } finally { store.close() }
 })

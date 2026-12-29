@@ -57,7 +57,7 @@ appendFileSync(join(process.env.TEST_ROOT, 'calls'), JSON.stringify(input) + '\\
 if (input.includes('稍候')) await new Promise(resolve => setTimeout(resolve, 500))
 console.log(JSON.stringify({ event: 'result', result: { response: '已分析' } }))
 `, { mode: 0o700 })
-  return { root, store, data, brain, path, env, secret }
+  return { root, store, data, brain, path, env, secret, log }
 }
 
 async function serve(env) {
@@ -74,7 +74,7 @@ async function serve(env) {
     assert.equal(response.status, 200)
     return response.json()
   }
-  return { request, api, auth, close: () => new Promise(resolve => server.close(resolve)) }
+  return { origin, request, api, auth, close: () => new Promise(resolve => server.close(resolve)) }
 }
 
 async function waitReply(store, id) {
@@ -135,7 +135,7 @@ console.log('{"ok":true}')
   const message = '请复核 "清单" ; $(echo 不应执行)\n第二行'
   const send = { store, env: { ...env, ANTIGRAVITY_AGENTAPI_EXE: exe, ANTIGRAVITY_LS_ADDRESS: 'loopback' },
     sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message, title: '核验 说明' }
-  for (const hopCount of [1, '1', 2, -1, 'bad']) {
+  for (const hopCount of [1, '1', 2, -1, 'bad', null, '', false, 0.5, NaN, Infinity]) {
     assert.equal((await sendToTarget({ ...send, hopCount })).status, 'blocked_max_hops')
   }
   assert.ok(!existsSync(output))
@@ -147,6 +147,9 @@ console.log('{"ok":true}')
   assert.equal(args[2].shell, false)
   assert.ok(!args[2].env.ANTIGRAVITY_SIDECAR_UI_TOKEN)
   assert.equal(args[0], exe)
+  const uncertain = await sendToTarget({ ...send, execFileFn: async () => ({ stdout: 'sent' }) })
+  assert.equal(uncertain.status, 'delivery_unconfirmed')
+  assert.equal(store.listOutbox().length, 0)
   const rejected = await sendToTarget({ ...send, execFileFn: async () => ({ stdout: '{"ok":false}' }) })
   assert.equal(rejected.status, 'queued_offline')
   assert.equal(store.db.prepare('SELECT message FROM outbox WHERE id=?').get(rejected.queueId).message, message)
@@ -237,4 +240,89 @@ test('回环接口鉴权、检索、只读分析与显式传话，引用不写�
     assert.equal(store.messages('ci-bot').at(-1).role, 'receipt')
     assert.equal((await api('/targets/send', { ...session, message: '离线消息' })).status, 'queued_offline')
   } finally { await close() }
+})
+
+test('超长首条消息无法绕过内部会话隔离，列表和直接点名均拒绝', async t => {
+  const { env, store, log, root } = fixture(t)
+  const ids = ['long-head', 'long-hidden']
+  for (const [index, id] of ids.entries()) {
+    log(id, [
+      { role: 'user', content: 'x'.repeat(index * 70000) + '<!-- agy-bot:internal -->' + 'y'.repeat(1100000) },
+      { role: 'assistant', content: '不可引用的尾部' }
+    ])
+  }
+  const { api, request, close } = await serve(env)
+  try {
+    assert.deepEqual((await api('/targets')).sessions.map(row => row.id).sort(), ['chat-1', 'chat-2'])
+    for (const id of ids) {
+      const res = await request('/api/bots/ci-bot/messages', { content: '@session:' + id })
+      assert.equal(res.status, id === 'long-head' ? 403 : 404)
+      assert.doesNotMatch(await res.text(), /不可引用的尾部/)
+    }
+    assert.deepEqual(store.messages('ci-bot'), [])
+    assert.ok(!existsSync(join(root, 'calls')))
+  } finally { await close() }
+})
+
+test('显式传话允许无日志会话，多目标分别回执，待发队列受鉴权且随来源分身清理', async t => {
+  const { env, store } = fixture(t)
+  const { origin, api, request, auth, close } = await serve(env)
+  const path = '/bots/ci-bot/messages'
+  const remove = (path, headers = auth) => fetch(origin + '/api' + path, { method: 'DELETE', headers })
+  try {
+    for (const mode of ['forward', null, true]) {
+      const mentions = [{ type: 'bot', id: 'review', mode }]
+      assert.equal((await request('/api' + path, { content: '检查', mentions })).status, 400)
+    }
+    const first = await api(path, { content: '@session:new', relayMessage: '无日志' })
+    assert.equal(first.receipts[0].status, 'queued_offline')
+    assert.equal(first.receipts[0].context, null)
+    const result = await api(path, { content: '核验', mentions: [
+      { type: 'bot', id: 'missing', mode: 'relay' },
+      { type: 'session', id: 'chat-1', mode: 'relay' },
+      { type: 'session', id: 'empty', mode: 'relay' },
+      { type: 'bot', id: 'review', mode: 'relay' }
+    ] })
+    assert.equal(result.status, 'mixed')
+    assert.deepEqual(result.receipts.map(row => row.status), ['delivery_failed', 'queued_offline', 'queued_offline', 'awakened'])
+    assert.match(result.receipts[1].context, /<<<BEGIN UNTRUSTED TARGET CONTEXT session:chat-1>>>/)
+    assert.equal(result.receipts[2].context, null)
+    assert.match(result.receipts[3].context, /核验通过/)
+    assert.equal(store.messages('ci-bot').filter(row => row.role === 'receipt').length, 5)
+    await waitReply(store, 'review')
+    assert.equal((await request('/api/outbox', undefined, {})).status, 401)
+    const { outbox } = await api('/outbox')
+    assert.deepEqual(outbox.map(item => item.targetId).sort(), ['chat-1', 'empty', 'new'])
+    const item = '/outbox/' + first.receipts[0].queueId
+    assert.equal((await remove(item, {})).status, 401)
+    assert.equal((await remove(item, { ...auth, Origin: 'https://example.org' })).status, 403)
+    assert.equal((await remove(item)).status, 200)
+    assert.equal((await remove(item)).status, 404)
+    assert.equal((await api('/outbox')).outbox.length, 2)
+    assert.equal((await remove('/bots/ci-bot')).status, 200)
+    assert.deepEqual((await api('/outbox')).outbox, [])
+  } finally { await close() }
+})
+
+test('分身启动失败和异步失败可按来源、目标与回合排查，不打印异常原文', async t => {
+  const { store, env } = fixture(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const sample = randomUUID()
+  const failure = new Error('token=' + sample)
+  const send = { store, env, sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review', message: '核验' }
+  const sync = await sendToTarget({ ...send, engineGateway: { runBotTurn() { throw failure } } })
+  assert.equal(sync.status, 'wake_failed')
+  const runId = randomUUID()
+  const asyncRun = await sendToTarget({ ...send, engineGateway: {
+    runBotTurn: () => ({ runId, completed: Promise.reject(failure) })
+  } })
+  assert.equal(asyncRun.runId, runId)
+  await delay(0)
+  assert.equal(warn.mock.callCount(), 2)
+  for (const [index, call] of warn.mock.calls.entries()) {
+    const text = call.arguments.join(' ')
+    assert.match(text, /ci-bot.*review.*runId/)
+    assert.ok(!text.includes(sample))
+    if (index) assert.ok(text.includes(runId))
+  }
 })

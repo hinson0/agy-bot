@@ -30,7 +30,7 @@ export function redactSecrets(text) {
     .replace(/\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ya29\.)[\w.-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[REDACTED]')
 }
 
-// 逐层拒绝软链接，防止可编辑的数据目录把读写引到分身之外。
+// lstat 只检查路径的最后一段。调用方须分别检查每一级可编辑的父目录。
 export function exists(path) {
   const stat = lstatSync(path, { throwIfNoEntry: false })
   check(!stat?.isSymbolicLink(), '不支持符号链接')
@@ -53,7 +53,7 @@ export function save(path, value) {
     writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' })
     renameSync(tmp, path)
   } finally {
-    rmSync(tmp, { force: true })
+    try { rmSync(tmp, { force: true }) } catch { /* 清理失败不能覆盖写入错误 */ }
   }
 }
 

@@ -39,12 +39,13 @@ Open 定时 → 新建计划 (Routines → New routine). To check a trusted Git 
 
 Save the routine and click 立即运行 (Run now). The first output wakes the bot. If the workspace status stays the same, run it again and check 历史 (History). The second run should show a skip with **zero engine calls**. Enable the schedule when ready. Manual runs also use the pre-check unless you bypass it for that run.
 
-- **Output changed** compares SHA-256 hashes of stdout. The first output and later changes trigger a turn. The baseline updates after a successful reply is archived. Legacy string commands use this mode.
+- **Output changed** compares SHA-256 hashes of stdout. After a zero exit code, the first output and later changes trigger a turn. A nonzero exit records a failure and skips the engine. The baseline updates after a successful reply is archived. Legacy string commands use this mode.
 - **Nonzero exit** triggers a turn only when the command exits normally with a nonzero code. Timeouts and missing commands count as failures. An empty command runs the engine directly.
 - Five-field Cron supports wildcards, steps, ranges and comma-separated lists. Sunday is 0 or 7. Prefix the expression with `CRON_TZ=UTC` to override the time zone field. Automatic triggers are at least 60 seconds apart. Overlapping runs of one routine are skipped and logged. The Sidecar must be running. Missed slots are not replayed.
 - **Pre-checks run as your local user, outside the engine sandbox.** Use trusted, lightweight, read-only commands. Quoted arguments are supported. There is no implicit shell or pipe expansion. The default timeout is 15 seconds, with a maximum of 60 seconds and a 1 MiB output limit.
-- Replies go to the bot's main thread. An unread dot signals new results. Active regular chats receive a one-time link to the workspace. Click the unread count or select the bot again to mark it read.
+- Replies go to the bot's main thread. An unread dot signals new results. Regular chats show a workspace link and up to three reminders per turn. Remaining reminders stay pending for later turns. Click the unread count or select the bot again to mark it read.
 - An optional webhook sends a one-way JSON POST with bot and routine IDs, names, status, a redacted summary and a timestamp. Use HTTP(S) without embedded credentials, preferably HTTPS. Delivery times out after 10 seconds and does not follow redirects. History records delivery failures separately from the routine result.
+- Webhooks reject loopback, link-local and common cloud metadata addresses such as `169.254.169.254` and `metadata.google.internal` by default. This check covers the host in the URL only. It does not inspect DNS results. Isolated tests can explicitly set `allowLoopbackWebhook: true` to allow `http://127.0.0.1` on ports 1024 and above. The workspace does not expose this option.
 
 ## Data and permissions
 
@@ -52,8 +53,12 @@ Save the routine and click 立即运行 (Run now). The first output wakes the bo
 | --- | --- |
 | `${PLUGIN_DATA}` | Reads and writes `USER.md`, `bots/<id>/`, `memory.sqlite` and SQLite journals. Stores settings, memory indexes, messages, run history, reminders and queued relays. Falls back to `~/.gemini/antigravity/plugin_data/agy-bot`. |
 | `${PLUGIN_ROOT}` | Syncs managed `rules/bot-*.md` and `agents/bot-*.md` files with bot descriptions and persona summaries. The default installation directory is `~/.gemini/config/plugins/agy-bot`. |
-| `~/.gemini/antigravity/brain` | Scans recent `transcript.jsonl` files read-only. Override the directories with `AGY_BOT_BRAIN_DIRS`. Only an explicit relay uses the host API to wake a regular chat. |
+| `~/.gemini/antigravity/brain` | Mention suggestions read the 100 most recent candidate `transcript.jsonl` files, skipping internal chats and logs without a complete user message in the first 64 KiB. Use `AGY_BOT_BRAIN_DIRS` to override the directory list. Separate paths with a colon on macOS/Linux or a semicolon on Windows. Only an explicit relay uses the host API to wake a regular chat. |
 | Local CLIs and working directories | Reuses existing logins. The selected engine receives the bot context, referenced excerpts and messages. Choose read-only, workspace-write or full access. Full access relaxes engine restrictions. |
+
+Synced subagents set `commandExecutionPolicy` according to the bot's permissions. The mappings are `read-only` → `off`, `workspace-write` → `sandbox` and `full-access` → `auto`. The workspace sets `AGY_BOT_INTERNAL=1` for engine subprocesses so the hook skips guest replies and leaves reminders pending. Leave this variable unset for regular chats.
+
+Use `GET /api/outbox` to inspect queued relays and `DELETE /api/outbox/:id` to remove one. Deleting a bot also clears its associated entries. If the host exits successfully but returns an unreadable receipt, verify delivery before retrying. The plugin does not queue a duplicate.
 
 The workspace listens on loopback only. The plugin does not ask for or store sign-in keys. It masks common credentials before storing messages and memory. Redaction cannot catch every secret. Keep secrets out of messages, personas, commands and webhook URLs. Check that summaries are safe to share before enabling delivery.
 

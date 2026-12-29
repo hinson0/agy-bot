@@ -14,7 +14,7 @@ export function createScheduler({
 }) {
   const now = () => new Date(nowFn())
   const jobs = new Map()
-  const webhooks = new Set()
+  const webhooks = new Map()
   const controller = new AbortController()
   const { signal } = controller
   let timer
@@ -27,19 +27,23 @@ export function createScheduler({
     const { botId, scheduleId, status, summary, timestamp } = run
     const payload = { botId, botName, scheduleId, scheduleName, status, summary, timestamp }
     let result = 'success'
+    let detail
     try {
-      const response = await bounded(abort => fetchFn(webhookURL(url), {
+      const response = await bounded(abort => fetchFn(webhookURL(url, store.webhookOptions), {
         method: 'POST', redirect: 'error', signal: abort,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       }), signal, 10000)
-      await response.body?.cancel()
+      detail = 'HTTP ' + response.status
+      await response.body?.cancel?.()
       if (!response.ok) throw new Error()
-    } catch {
+    } catch (error) {
       result = 'failed'
-      console.warn('[Agy Bot] 巡检 Webhook 投递失败，运行记录', run.id)
+      detail ??= signal.aborted ? '服务停止' : error.name === 'AbortError' ? '请求超时' :
+        '网络错误 · ' + redactSecrets(String(error.cause?.code ?? error.code ?? error.name))
+      console.warn('[Agy Bot] 巡检 Webhook 投递失败', run.id, detail)
     }
-    store.db.prepare('UPDATE routine_runs SET webhook_status=? WHERE id=?').run(result, run.id)
-    onUpdate({ ...run, webhookStatus: result })
+    store.db.prepare('UPDATE routine_runs SET webhook_status=?, webhook_detail=? WHERE id=?').run(result, detail, run.id)
+    onUpdate({ ...run, webhookStatus: result, webhookDetail: detail })
   }
 
   function finish(bot, plan, startedAt, status, text, hash) {
@@ -54,7 +58,7 @@ export function createScheduler({
     if (webhook) {
       const sending = postWebhook(plan.webhookUrl, run, bot.name, plan.name)
         .catch(() => console.warn('[Agy Bot] 无法更新 Webhook 记录', run.id))
-      webhooks.add(sending)
+      webhooks.set(sending, bot.id)
       sending.finally(() => webhooks.delete(sending))
     }
     return run
@@ -75,6 +79,7 @@ export function createScheduler({
         precheck: plan.precheck, cwd, env, signal, execFileFn, previousHash
       })
       signal.throwIfAborted()
+      if (pre.failed) return done('failed', pre.summary)
       if (!pre.trigger) return done('skipped_precheck', pre.summary)
       if (currentTurn(bot.id, store)) return done('skipped_busy', '分身正在处理另一回合')
       stage = '读取专属技能'
@@ -112,11 +117,13 @@ export function createScheduler({
     const bot = store.getBot(botId)
     const item = store.schedules(botId).find(plan => plan.id === scheduleId)
     check(item, '巡检计划不存在', 404)
-    const plan = { ...item, ...validatePlan(item) }
+    const plan = { ...item, ...validatePlan(item, store.webhookOptions) }
     const key = keyFor(botId, scheduleId, 'job')
     const startedAt = now().toISOString()
     if (jobs.has(key)) return Promise.resolve(finish(bot, plan, startedAt, 'skipped_overlap', '上一轮巡检仍在执行'))
-    const job = Promise.resolve(previous).then(() => {
+    const job = Promise.resolve(previous).catch(() => {
+      console.warn('[Agy Bot] 上一条巡检未完成，继续调度')
+    }).then(() => {
       if (!previous) return execute(bot, plan, startedAt, skipPrecheck)
       // 同一分身同刻到期的任务串行运行。等待时被停用或修改的计划交回下一次调度。
       if (signal.aborted) return
@@ -139,20 +146,25 @@ export function createScheduler({
   async function tick() {
     if (signal.aborted) return
     const date = now()
-    const tasks = store.listBots().map(async bot => {
-      let previous
-      for (const plan of store.schedules(bot.id)) {
-        if (signal.aborted || !plan.enabled) continue
-        try {
-          const cron = parseCron(plan.cron, plan.timezone ?? plan.CRON_TZ ?? env.CRON_TZ)
-          if (cron.matches(date) && claimMinute(store.db, bot.id, plan.id, date.getTime())) {
-            previous = enqueue(bot.id, plan.id, false, previous)
+    const tasks = store.botIds().map(async id => {
+      try {
+        const bot = store.getBot(id)
+        let previous
+        for (const plan of store.schedules(bot.id)) {
+          if (signal.aborted || !plan.enabled) continue
+          try {
+            const cron = parseCron(plan.cron, plan.timezone ?? plan.CRON_TZ ?? env.CRON_TZ)
+            if (cron.matches(date) && claimMinute(store.db, bot.id, plan.id, date.getTime())) {
+              previous = enqueue(bot.id, plan.id, false, previous)
+            }
+          } catch {
+            console.warn('[Agy Bot] 无法调度巡检，请核对计划配置')
           }
-        } catch {
-          console.warn('[Agy Bot] 无法调度巡检，请核对计划配置')
         }
+        await previous
+      } catch (error) {
+        console.warn('[Agy Bot] 分身巡检调度失败', redactSecrets(id), error.code ?? error.name)
       }
-      await previous
     })
     await Promise.all(tasks)
   }
@@ -169,11 +181,12 @@ export function createScheduler({
     clearInterval(timer)
     controller.abort()
     await Promise.allSettled(jobs.values())
-    await Promise.allSettled(webhooks)
+    await Promise.allSettled(webhooks.keys())
   }
 
   function busy(botId) {
-    return [...jobs.keys()].some(key => key.startsWith('routine:' + botId + ':job:'))
+    return [...webhooks.values()].includes(botId) ||
+      [...jobs.keys()].some(key => key.startsWith('routine:' + botId + ':job:'))
   }
 
   return { start, stop, tick, runNow, history, busy }

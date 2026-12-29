@@ -140,8 +140,8 @@ output { position: fixed; inset: auto 50% 16px auto; transform: translateX(50%);
 #runtime label { font-size: 11px; }
 #runtime select { padding: 5px 2px; margin: 2px 0 0; font-size: 12px; text-overflow: ellipsis; }
 #runtime select[name=permissionMode]:has(option[value=full-access]:checked),
-#diagnostic, #stop, #progress.failed { color: var(--danger); }
-#diagnostic:not(:empty) { display: block; margin-top: 6px; font-weight: 450; }
+#diagnostic, #syncWarning, #stop, #progress.failed { color: var(--danger); }
+#diagnostic:not(:empty), #syncWarning:not([hidden]) { display: block; margin-top: 6px; font-weight: 450; overflow-wrap: anywhere; }
 #stop { flex: none; border-color: var(--danger); }
 article.assistant { margin-left: 0; margin-right: auto; max-width: 100%; }
 article.assistant div { background: var(--card); border-radius: 16px 16px 16px 4px; }

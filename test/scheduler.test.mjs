@@ -18,10 +18,10 @@ const plan = { id: 'daily', name: '日检', enabled: true, cron: '* * * * *', ti
 const checkOutput = { command: 'git status --porcelain', triggerOn: 'stdout_changed' }
 const hook = fileURLToPath(new URL('../hooks/pre-invocation.mjs', import.meta.url))
 
-function fixture(t) {
+function fixture(t, options) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-scheduler-')))
   const env = { PLUGIN_DATA: root, PLUGIN_ROOT: join(root, 'plugin'), PATH: process.env.PATH, HOME: root }
-  const store = new Store(root)
+  const store = new Store(root, options)
   store.updateBot(botId, { defaultCwd: root })
   const calls = []
   const schedulers = []
@@ -156,7 +156,7 @@ test('并发触发同一计划只执行一次，记录重叠并释放锁', async
 })
 
 test('Webhook 接收脱敏 JSON，网络失败独立记录，不阻塞巡检成功', async t => {
-  const { store, scheduler } = fixture(t)
+  const { store, scheduler } = fixture(t, { allowLoopbackWebhook: true })
   const received = Promise.withResolvers()
   const listener = createServer(async (req, res) => {
     let body = ''
@@ -180,6 +180,7 @@ test('Webhook 接收脱敏 JSON，网络失败独立记录，不阻塞巡检成�
     status: 'success', summary: '完成 token=[REDACTED]', timestamp: run.timestamp })
   await done.promise
   assert.equal(instance.history(botId, 'daily')[0].webhookStatus, 'success')
+  assert.equal(instance.history(botId, 'daily')[0].webhookDetail, 'HTTP 200')
   const failed = Promise.withResolvers()
   const slow = Promise.withResolvers()
   const log = t.mock.method(console, 'warn', () => {})
@@ -187,17 +188,21 @@ test('Webhook 接收脱敏 JSON，网络失败独立记录，不阻塞巡检成�
     onUpdate: item => { if (item.webhookStatus === 'failed') failed.resolve() } })
   const success = await other.runNow(botId, plan.id)
   assert.equal(success.status, 'success')
+  assert.ok(other.busy(botId))
   slow.reject(new Error('网络不可用'))
   await failed.promise
   const [latest] = other.history(botId, 'daily')
   assert.equal(latest.status, 'success')
   assert.equal(latest.webhookStatus, 'failed')
+  assert.match(latest.webhookDetail, /网络错误/)
   assert.equal(log.mock.callCount(), 1)
 })
 
 test('保存与运行时均拒绝危险 Webhook，旧版数据库可迁移', async t => {
   const { store, root, scheduler } = fixture(t)
-  for (const webhookUrl of ['file:///invalid', 'javascript:void(0)', 'http://user:pw@example.org', 'https://', 'not-a-url']) {
+  for (const webhookUrl of ['file:///invalid', 'javascript:void(0)', 'http://user:pw@example.org', 'https://', 'not-a-url',
+    'http://127.0.0.1:3333', 'http://localhost', 'http://[::1]', 'http://169.254.169.254',
+    'https://metadata.google.internal./', 'http://[::ffff:a9fe:a9fe]/', 'http://0xa9fea9fe/']) {
     assert.throws(() => store.schedules(botId, [{ ...plan, webhookUrl }]), /Webhook/)
   }
   writeFileSync(store.path(botId, 'schedules.json'), JSON.stringify([{ ...plan, webhookUrl: 'file:///invalid' }]))
@@ -318,4 +323,71 @@ test('停止调度器会撤销运行中的前置检查，此后不再触发', as
   assert.equal(instance.history(botId, plan.id).length, 1)
   assert.equal(instance.history(botId, plan.id)[0].status, 'cancelled')
   assert.equal(calls.length, 0)
+})
+
+test('输出变化模式遇非零退出不触发、不更新基准，检查摘要保留脱敏后的 stderr', async t => {
+  const { store, scheduler, calls } = fixture(t)
+  const sample = randomUUID()
+  const output = { code: 7, stdout: '相同内容', stderr: '错误 token=' + sample }
+  const instance = scheduler({ execFileFn: async () => output })
+  store.schedules(botId, [{ ...plan, precheck: checkOutput }])
+  const failed = await instance.runNow(botId, plan.id)
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.summary, /退出码 7/)
+  assert.match(failed.summary, /stderr · 错误 token=\[REDACTED\]/)
+  assert.equal(calls.length, 0)
+  output.code = 0
+  assert.equal((await instance.runNow(botId, plan.id)).status, 'success')
+  output.stdout = ''
+  await instance.runNow(botId, plan.id)
+  assert.match(calls[1].prompt, /stderr · 错误/)
+  store.schedules(botId, [{ ...plan, precheck: { ...checkOutput, triggerOn: 'exit_nonzero' } }])
+  output.code = 2
+  output.stdout = '检查结束'
+  await instance.runNow(botId, plan.id)
+  assert.match(calls[2].prompt, /检查结束[\s\S]*stderr · 错误/)
+  assert.ok(!JSON.stringify(store.messages(botId)).includes(sample))
+  assert.equal(instance.history(botId, plan.id, -1).length, 1)
+})
+
+test('HTTP 前置检查正在运行时拒绝删除分身，结束后解锁', { timeout: 6000 }, async t => {
+  const { store, env } = fixture(t)
+  env.ANTIGRAVITY_SIDECAR_UI_TOKEN = randomUUID()
+  store.schedules(botId, [{ ...plan, enabled: false, precheck: { command: 'check', triggerOn: 'exit_nonzero' } }])
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const server = createPanelServer(env, { schedulerOptions: {
+    execFileFn: () => { entered.resolve(); return release.promise }
+  } })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/' + botId
+  const headers = { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN }
+  const remove = () => fetch(base, { method: 'DELETE', headers })
+  try {
+    const pending = fetch(base + '/schedules/daily/run', { method: 'POST', headers })
+    await entered.promise
+    assert.equal((await remove()).status, 409)
+    release.resolve({ code: 0 })
+    assert.equal((await (await pending).json()).run.status, 'skipped_precheck')
+    assert.equal((await remove()).status, 200)
+  } finally {
+    release.resolve({ code: 0 })
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('损坏的分身配置不阻断其他分身，串行任务前一项报错后继续执行', async t => {
+  const { store, scheduler, calls } = fixture(t)
+  store.createBot({ id: 'broken', name: '异常分身' })
+  writeFileSync(store.path('broken', 'bot.json'), '{')
+  store.schedules(botId, [plan, { ...plan, id: 'next' }])
+  const warn = t.mock.method(console, 'warn', () => {})
+  const instance = scheduler({ onUpdate(run) {
+    if (run.scheduleId === plan.id) throw new Error('模拟通知异常')
+  } })
+  await instance.tick()
+  assert.equal(calls.length, 2)
+  assert.equal(instance.history(botId, 'next')[0].status, 'success')
+  assert.equal(warn.mock.callCount(), 2)
 })

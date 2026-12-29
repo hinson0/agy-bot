@@ -44,11 +44,16 @@ export async function runPrecheck({ precheck, cwd, env, signal, execFileFn = exe
   }
   const code = output.exitCode ?? output.code ?? 0
   const stdout = output.stdout ?? ''
-  const summary = redactSecrets(String(stdout)).trim().slice(0, 1200)
+  const out = redactSecrets(String(stdout)).trim()
+  const err = redactSecrets(String(output.stderr ?? '')).trim()
+  const summary = err && (!out || triggerOn === 'exit_nonzero' || code !== 0)
+    ? [out.slice(0, 600), 'stderr · ' + err.slice(0, 540)].filter(Boolean).join('\n')
+    : out.slice(0, 1150)
   if (triggerOn === 'exit_nonzero') {
-    return { trigger: code !== 0, summary: code === 0 ? '前置检查退出码为 0' : '前置检查退出码 ' + code + '\n' + summary }
+    return { trigger: code !== 0, summary: '前置检查退出码 ' + code + '\n' + summary }
   }
+  if (code !== 0) return { failed: true, summary: '前置检查失败，退出码 ' + code + '\n' + summary }
   const hash = createHash('sha256').update(stdout).digest('hex')
-  if (hash === previousHash) return { trigger: false, summary: '标准输出未变化' }
+  if (hash === previousHash) return { trigger: false, summary: '标准输出未变化' + (!out && err ? '\n' + summary : '') }
   return { trigger: true, hash, summary: (previousHash ? '标准输出有变化' : '首次记录标准输出') + '\n' + summary }
 }

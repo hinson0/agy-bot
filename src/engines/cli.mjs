@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { redactSecrets } from '../store/files.mjs'
 
 const processes = new Map()
 const grouped = process.platform !== 'win32'
@@ -30,14 +31,18 @@ export function abortProcess(runId) {
       if (grouped) process.kill(-task.child.pid, signal)
       else task.child.kill(signal)
     } catch (error) {
-      if (error.code !== 'ESRCH') throw error
+      if (error.code !== 'ESRCH') {
+        console.warn('[Agy Bot] 终止进程失败', signal, error.code)
+        if (grouped) {
+          try { task.child.kill(signal) } catch { /* 已记录进程组错误 */ }
+        }
+      }
     }
   }
   kill('SIGTERM')
   task.cleanup = new Promise(resolve => {
     task.timer = setTimeout(() => {
-      kill('SIGKILL')
-      resolve()
+      try { kill('SIGKILL') } finally { resolve() }
     }, 800)
   })
   return true
@@ -53,13 +58,24 @@ async function execute(spec, args, { env = process.env, cwd, signal, runId = ran
   }
   const child = spawn(bin, args, {
     cwd, env: childEnv, detached: grouped, windowsHide: true,
-    stdio: ['pipe', onLine ? 'pipe' : 'ignore', 'ignore']
+    stdio: ['pipe', onLine ? 'pipe' : 'ignore', input === undefined ? 'ignore' : 'pipe']
+  })
+  let stderr = Buffer.alloc(0)
+  let truncated = false
+  let privateBlock = false
+  child.stderr?.on('data', chunk => {
+    const buffer = Buffer.concat([stderr, chunk])
+    if (buffer.includes('-----BEGIN')) privateBlock = true
+    if (buffer.length > 2048) truncated = true
+    stderr = Buffer.from(buffer.subarray(-2048))
   })
   const task = { child }
   const stop = () => abortProcess(runId)
   let failure
   const closed = new Promise(resolve => {
-    child.once('error', () => { failure = new Error('引擎启动失败，请检查安装和工作目录') })
+    child.on('error', error => {
+      failure ??= Object.assign(new Error('引擎启动失败，请检查安装和工作目录'), { code: error.code })
+    })
     child.once('close', resolve)
   })
   if (child.pid) processes.set(runId, task)
@@ -78,23 +94,32 @@ async function execute(spec, args, { env = process.env, cwd, signal, runId = ran
       }
     })
   }
-  const code = await closed
-  signal?.removeEventListener('abort', stop)
-  // 进程组长可能先退出，仍有忽略 SIGTERM 且关闭了管道的子进程。
-  if (grouped && task.stopping) {
-    try {
-      process.kill(-child.pid, 0)
-      await task.cleanup
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error
+  try {
+    const code = await closed
+    // 进程组长可能先退出，仍有忽略 SIGTERM 且关闭了管道的子进程。
+    if (grouped && task.stopping && child.pid) {
+      try {
+        process.kill(-child.pid, 0)
+        await task.cleanup
+      } catch (error) {
+        if (error.code !== 'ESRCH') console.warn('[Agy Bot] 检查进程组失败', error.code)
+      }
     }
+    signal?.throwIfAborted()
+    if (failure) throw failure
+    if (task.stopping) throw new DOMException('已停止', 'AbortError')
+    if (input !== undefined && code !== 0) {
+      // 截断时丢弃可能缺少凭据前缀的首行，私钥块不保留任何片段。
+      const tail = stderr.toString('utf8')
+      const diagnostic = privateBlock ? '[REDACTED]' : redactSecrets(truncated ? tail.replace(/^[^\n]*\n?/, '') : tail)
+      throw Object.assign(new Error('引擎异常退出，请检查登录、模型、权限和网络连接'), { code, diagnostic })
+    }
+    return code
+  } finally {
+    signal?.removeEventListener('abort', stop)
+    clearTimeout(task.timer)
+    processes.delete(runId)
   }
-  clearTimeout(task.timer)
-  processes.delete(runId)
-  signal?.throwIfAborted()
-  if (failure) throw failure
-  if (task.stopping) throw new DOMException('已停止', 'AbortError')
-  return code
 }
 
 async function output(spec, args, options) {
@@ -115,7 +140,7 @@ async function stream(spec, ctx) {
     text += chunk
     ctx.onDelta(chunk)
   }
-  const code = await execute(spec, args, ctx, input + '\n', line => {
+  await execute(spec, args, ctx, input + '\n', line => {
     let data
     try { data = JSON.parse(line) } catch {
       if (spec.plainText) emit((text ? '\n' : '') + line)
@@ -126,7 +151,7 @@ async function stream(spec, ctx) {
     const event = spec.parse(data)
     if (!event) return
     if (event.failed) throw new Error('引擎执行失败，请检查登录、模型、权限和网络连接')
-    if (event.session) engineSessionId = event.session
+    if (typeof event.session === 'string' && event.session) engineSessionId = event.session
     if (typeof event.delta === 'string') {
       pending += event.delta
       emit(event.delta)
@@ -137,13 +162,13 @@ async function stream(spec, ctx) {
     }
     if (typeof event.final === 'string' && event.final.startsWith(text)) emit(event.final.slice(text.length))
   })
-  if (code !== 0) throw new Error('引擎异常退出，请检查登录、模型、权限和网络连接')
   return { text, engineSessionId }
 }
 
 export function cliDriver(spec) {
   return {
     id: spec.id, label: spec.label,
+    presets: spec.presets,
     async probe({ env, signal = AbortSignal.timeout(4500) } = {}) {
       const options = { env, signal }
       try {
@@ -158,14 +183,9 @@ export function cliDriver(spec) {
     },
     async listModels({ env, signal = AbortSignal.timeout(4500) } = {}) {
       if (!spec.models) return spec.presets
-      try {
-        const raw = await output(spec, spec.models, { env, signal })
-        const models = spec.modelIds(raw)
-        return models.length ? models : spec.presets ?? []
-      } catch (error) {
-        if (signal.aborted || !spec.presets) throw error
-        return spec.presets
-      }
+      const raw = await output(spec, spec.models, { env, signal })
+      const models = spec.modelIds(raw)
+      return models.length ? models : spec.presets ?? []
     },
     runTurn: ctx => stream(spec, ctx),
     abortTurn: abortProcess
