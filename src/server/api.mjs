@@ -1,0 +1,71 @@
+import { check, string } from '../store/files.mjs'
+
+async function jsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    check(size <= 1024 * 1024, '内容超过 1 MB', 413)
+    chunks.push(chunk)
+  }
+  if (!size) return {}
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  check(body && typeof body === 'object', '请提供 JSON 对象')
+  return body
+}
+
+export async function api(req, url, store, version, csrfToken) {
+  const method = req.method
+  const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
+  const route = method + ' ' + url.pathname
+  switch (route) {
+    case 'GET /api/health': return { ok: true, version }
+    case 'GET /api/bootstrap': {
+      const bots = store.listBots()
+      const availableSkills = bots.flatMap(bot => store.skills(bot.id).map(skill => ({ botId: bot.id, ...skill })))
+      return { version, userProfile: store.userProfile(), bots, availableSkills, csrfToken }
+    }
+    case 'GET /api/user-profile': return { userProfile: store.userProfile() }
+    case 'PUT /api/user-profile': return { userProfile: store.userProfile(string(body.userProfile ?? body.content)) }
+    case 'GET /api/bots': return { bots: store.listBots() }
+    case 'POST /api/bots': return { bot: store.createBot(body) }
+  }
+  const match = /^\/api\/bots\/([^/]+)(\/.*)?$/.exec(url.pathname)
+  check(match, '接口不存在', 404)
+  const [, encoded, suffix = ''] = match
+  const id = decodeURIComponent(encoded)
+  const bot = store.getBot(id)
+  switch (method + ' ' + suffix) {
+    case 'GET ': return { bot, soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
+    case 'PATCH ': return { bot: store.updateBot(id, body) }
+    case 'DELETE ':
+      store.deleteBot(id)
+      return { ok: true }
+    case 'PUT /soul': return { soul: store.soul(id, string(body.soul ?? body.content)) }
+    case 'PUT /memory-doc': return { memoryDoc: store.memoryDoc(id, string(body.memoryDoc ?? body.content)) }
+    case 'GET /memories': return { memories: store.memories(id, url.searchParams.get('q') ?? '') }
+    case 'POST /memories': return { memory: store.addMemory(id, body.content) }
+    case 'GET /skills': return { skills: store.skills(id), mountedSkills: bot.mountedSkills }
+    case 'POST /skills': return { skill: store.createSkill(id, body) }
+    case 'PUT /skills/mounted': {
+      const mountedSkills = Array.isArray(body) ? body : body.mountedSkills
+      check(Array.isArray(mountedSkills), '请提供挂载列表')
+      return { bot: store.updateBot(id, { mountedSkills }) }
+    }
+    case 'GET /schedules': return { schedules: store.schedules(id) }
+    case 'PUT /schedules': {
+      const items = Array.isArray(body) ? body : body.schedules
+      check(Array.isArray(items), '请提供定时巡检列表')
+      return { schedules: store.schedules(id, items) }
+    }
+    case 'GET /messages': return { messages: store.messages(id) }
+    case 'POST /messages': return { message: store.addMessage(id, body.content) }
+    case 'POST /mark-read': return { bot: store.markRead(id) }
+  }
+  const memory = /^\/memories\/([^/]+)$/.exec(suffix)
+  if (method === 'DELETE' && memory) {
+    store.deleteMemory(id, decodeURIComponent(memory[1]))
+    return { ok: true }
+  }
+  check(false, '接口不存在', 404)
+}

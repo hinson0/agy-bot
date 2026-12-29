@@ -1,0 +1,100 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { Store, getDataDir } from '../store/index.mjs'
+import { check } from '../store/files.mjs'
+import { api } from './api.mjs'
+
+const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
+const panel = new URL('../../sidecars/panel/public/', import.meta.url)
+
+function preload() {
+  const require = createRequire(import.meta.url)
+  const base = join(homedir(), '.gemini')
+  const paths = [join(base, 'antigravity', 'lib'), join(base, 'config')]
+  try {
+    return readFileSync(require.resolve('sidecar_sdk/preload.js', { paths: [import.meta.dirname, ...paths] }))
+  } catch {
+    return ''
+  }
+}
+
+function randomToken() {
+  return randomBytes(32).toString('hex')
+}
+
+function matches(actual, expected) {
+  const digest = value => createHash('sha256').update(value).digest()
+  return typeof actual === 'string' && timingSafeEqual(digest(actual), digest(expected))
+}
+
+function authorize(req, { hostToken, csrf, session, requireReadAuth }, cookieName) {
+  const headers = req.headers
+  const origin = headers.origin
+  check((origin === undefined || origin === 'http://' + headers.host) &&
+    headers['sec-fetch-site'] !== 'cross-site', '拒绝跨站访问', 403)
+  if (req.method === 'GET' && !requireReadAuth) return
+  const cookie = headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(cookieName + '='))
+  const validSession = matches(cookie?.slice(cookieName.length + 1), session)
+  const validToken = matches(headers['x-sidecar-token'], hostToken)
+  const validCsrf = matches(headers['x-agy-bot-csrf'], csrf)
+  check(validToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
+}
+
+export function createPanelServer(env = process.env) {
+  const store = new Store(getDataDir(env))
+  const auth = {
+    hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
+    requireReadAuth: Boolean(env.ANTIGRAVITY_SIDECAR_UI_TOKEN),
+    csrf: randomToken(),
+    session: randomToken()
+  }
+  const sdk = preload()
+  const html = readFileSync(new URL('index.html', panel), 'utf8')
+    .replaceAll('{{version}}', version).replace('{{csrf}}', auth.csrf)
+    .replace('{{sdk}}', sdk ? `<script src="/preload.js?v=${version}"></script>` : '')
+  const assets = new Map([
+    ['/app.js', ['text/javascript', readFileSync(new URL('app.js', panel))]],
+    ['/app.css', ['text/css', readFileSync(new URL('app.css', panel))]],
+    ['/assets/logo.svg', ['image/svg+xml', readFileSync(new URL('../../assets/logo.svg', import.meta.url))]],
+    ['/preload.js', ['text/javascript', sdk]]
+  ])
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    function send(status, type, data) {
+      res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' })
+      res.end(type === 'application/json' ? JSON.stringify(data) : data)
+    }
+    try {
+      const port = req.socket.localPort
+      check(['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress) &&
+        ['127.0.0.1:' + port, 'localhost:' + port, '[::1]:' + port].includes(req.headers.host),
+      '仅允许回环访问', 403)
+      const url = new URL(req.url, 'http://' + req.headers.host)
+      const cookieName = 'agy_bot_' + port
+      if (req.method === 'GET') {
+        if (url.pathname === '/' || url.pathname === '/sidebar') {
+          res.setHeader('Set-Cookie', `${cookieName}=${auth.session}; Path=/; HttpOnly; SameSite=Strict`)
+          return send(200, 'text/html', html)
+        }
+        const asset = assets.get(url.pathname)
+        if (asset) return send(200, ...asset)
+      }
+      check(url.pathname.startsWith('/api/'), '页面不存在', 404)
+      authorize(req, auth, cookieName)
+      const result = await api(req, url, store, version, auth.csrf)
+      send(200, 'application/json', result)
+    } catch (error) {
+      const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
+      send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
+    }
+  })
+  server.once('close', () => store.close())
+  return server
+}
