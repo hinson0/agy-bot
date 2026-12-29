@@ -30,7 +30,13 @@
           <svg viewBox="0 0 24 24"><path d="M4 7h5m5 0h6M4 17h8m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
         </button>
       </div>
-      <div id="runtime"></div>
+      <fieldset id="runtime" hidden>
+        <label>引擎<select name="engine"></select></label>
+        <label>模型<select name="model"></select></label>
+        <label>思考<select name="effort"></select></label>
+        <label>权限<select name="permissionMode"></select></label>
+      </fieldset>
+      <small id="diagnostic" role="status"></small>
     </header>
     <section id="history" aria-label="对话记录">
       <div id="empty">
@@ -55,8 +61,9 @@
       <form id="composer">
         <textarea name="content" aria-label="消息" placeholder="写一条消息…" rows="2" required></textarea>
         <div class="row">
-          <small>仅保存到本机，暂不自动回复</small>
-          <button class="primary icon" title="保存消息" aria-label="保存消息">
+          <small id="progress" role="status">连接中…</small>
+          <button type="button" id="stop" hidden>停止</button>
+          <button id="send" class="primary icon" title="发送消息" aria-label="发送消息" disabled>
             <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
           </button>
         </div>
@@ -108,17 +115,11 @@
         </form>
       </section>
       <form id="config">
-        <label>默认工作目录<input name="defaultCwd" placeholder="未指定"></label>
+        <label>默认工作目录<input name="defaultCwd" placeholder="留空使用分身专属工作目录"></label>
         <details>
-          <summary>分身与执行引擎</summary>
+          <summary>分身资料</summary>
           <label>名称<input name="name" required></label>
           <label>职责<input name="role"></label>
-          <label>执行引擎<input name="engine" required></label>
-          <label>模型<input name="model"></label>
-          <label>思考强度<input name="effort"></label>
-          <label>目录权限<select name="permissionMode">
-            <option value="read-only">只读</option><option value="workspace-write">工作区可写</option><option value="full-access">完全访问</option>
-          </select></label>
         </details>
         <button>保存设置</button>
       </form>

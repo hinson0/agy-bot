@@ -128,3 +128,28 @@ output { position: fixed; inset: auto 50% 16px auto; transform: translateX(50%);
 @media (prefers-reduced-motion: reduce) {
   aside { transition: none; }
 }
+
+#runtime {
+  display: grid;
+  grid-template-columns: 1fr 1.45fr .86fr 1fr;
+  gap: 8px;
+  border: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+#runtime label { font-size: 11px; }
+#runtime select { padding: 5px 2px; margin: 2px 0 0; font-size: 12px; text-overflow: ellipsis; }
+#runtime select[name=permissionMode]:has(option[value=full-access]:checked),
+#diagnostic, #stop, #progress.failed { color: var(--danger); }
+#diagnostic:not(:empty) { display: block; margin-top: 6px; font-weight: 450; }
+#stop { flex: none; border-color: var(--danger); }
+article.assistant { margin-left: 0; margin-right: auto; max-width: 100%; }
+article.assistant div { background: var(--card); border-radius: 16px 16px 16px 4px; }
+article.assistant time { text-align: left; }
+article.streaming div::after { content: ' ▍'; color: var(--primary); }
+main { container-type: inline-size; }
+@container (max-width: 455px) {
+  #runtime { grid-template-columns: 1fr 1.4fr; gap: 5px 8px; }
+  #runtime label { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+  #runtime select { flex: 1; margin: 0; }
+}

@@ -20,6 +20,11 @@ let toastTimer
 let state
 let bot
 let generation = 0
+let engines
+let source
+let running
+let saving = false
+let connected = false
 
 function notify(text) {
   clearTimeout(toastTimer)
@@ -30,13 +35,17 @@ function notify(text) {
   toastTimer = setTimeout(() => { output.hidden = true }, 2800)
 }
 
-async function api(path, method = 'GET', data) {
+function requestApi(path, method = 'GET', data, signal) {
   const headers = { 'X-Agy-Bot-Csrf': csrf, 'Content-Type': 'application/json' }
   if (token) headers['X-Sidecar-Token'] = token
   const request = window.sidecar?.fetch || window.fetch.bind(window)
-  const response = await request('/api' + path, {
-    method, headers, credentials: 'same-origin', body: JSON.stringify(data)
+  return request('/api' + path, {
+    method, headers, credentials: 'same-origin', body: JSON.stringify(data), signal
   })
+}
+
+async function api(path, method, data) {
+  const response = await requestApi(path, method, data)
   const result = await response.json()
   if (!response.ok) throw new Error(result.error)
   return result
@@ -185,10 +194,7 @@ function renderContacts() {
   }
   if (!bot) $('#picker').add(new Option('Agy Bot'))
   $('#current').textContent = bot?.name || 'Agy Bot'
-  $('#runtime').textContent = bot ? [
-    bot.engine, '模型 ' + (bot.model === 'default' ? '默认' : bot.model),
-    '思考 ' + (bot.effort === 'default' ? '默认' : bot.effort), permissions[bot.permissionMode]
-  ].join(' · ') : ''
+  renderRuntime()
 }
 on($('#picker'), 'change', () => selectBot(state.bots.find(item => item.id === $('#picker').value)))
 
@@ -196,17 +202,169 @@ function botApi(path, method, data) {
   return api('/bots/' + bot.id + path, method, data)
 }
 
+function controls() {
+  $('#send').hidden = !bot || Boolean(running)
+  $('#send').disabled = !connected || saving || Boolean(running)
+  $('#stop').hidden = !running
+  $('#runtime').disabled = saving
+}
+
+function options(name, entries, value) {
+  const select = $('#runtime select[name=' + name + ']')
+  const choices = new Map(entries)
+  if (!choices.has(value)) choices.set(value, value)
+  select.replaceChildren()
+  for (const [id, label] of choices) select.add(new Option(label, id, false, id === value))
+  select.title = select.selectedOptions[0].text
+}
+
+function renderRuntime() {
+  $('#runtime').hidden = !bot
+  $('#diagnostic').textContent = ''
+  if (!bot) return
+  const driver = engines?.find(item => item.id === bot.engine)
+  options('engine', (engines || []).map(item => [item.id, item.label]), bot.engine)
+  options('model', [['default', '默认'], ...(driver?.models || []).map(id => [id, id]), ['', '手动输入…']], bot.model || 'default')
+  options('effort', [['default', '默认'], ...(driver?.efforts || []).map(id => [id, id])], bot.effort || 'default')
+  options('permissionMode', Object.entries(permissions), bot.permissionMode)
+  if (engines && !driver?.available) {
+    $('#diagnostic').textContent = driver?.diagnostic || '未检测到该引擎，请切换或检查安装。'
+  }
+  controls()
+}
+
+async function patchRuntime(data) {
+  const active = bot
+  saving = true
+  controls()
+  try {
+    const updated = await botApi('', 'PATCH', data)
+    Object.assign(active, updated.bot)
+  } finally {
+    saving = false
+    renderContacts()
+  }
+}
+
+on($('#runtime'), 'change', async ({ target }) => {
+  const { name, value } = target
+  if (name === 'model' && !value) {
+    renderRuntime()
+    return edit('指定模型', parent => {
+      field(parent, '本机引擎支持的模型 ID', 'model', '', 'text', true)
+    }, patchRuntime)
+  }
+  const patch = { [name]: value }
+  if (name === 'engine') Object.assign(patch, { model: 'default', effort: 'default' })
+  await patchRuntime(patch)
+})
+
+function appendMessage(message) {
+  $('#empty').hidden = true
+  const item = element('article')
+  item.className = message.role
+  item.append(element('div', message.content))
+  if (message.createdAt) item.append(element('time', new Date(message.createdAt).toLocaleString()))
+  $('#messages').append(item)
+  $('#history').scrollTop = $('#history').scrollHeight
+  return item
+}
+
 function renderMessages(messages) {
   $('#messages').replaceChildren()
   $('#empty').hidden = Boolean(messages.length)
   $('#empty h1').textContent = bot?.name || '创建第一个分身'
-  $('#empty p').textContent = bot?.role || (bot ? '从一条消息开始记录' : '每个分身都有独立的人设和私有记忆')
-  for (const message of messages) {
-    const item = element('article')
-    item.append(element('div', message.content), element('time', new Date(message.createdAt).toLocaleString()))
-    $('#messages').append(item)
+  $('#empty p').textContent = bot?.role || (bot ? '从一条消息开始对话' : '每个分身都有独立的人设和私有记忆')
+  for (const message of messages) appendMessage(message)
+}
+
+function progress(text, failed = false) {
+  $('#progress').textContent = text
+  $('#progress').classList.toggle('failed', failed)
+}
+
+// 第三方 iframe 可能拒收会话 Cookie。EventSource 不能附加宿主请求头，
+// 此时通过 SDK 读取同一条 SSE 流，令牌始终不进入 URL。
+async function readHostStream(path, signal, receive) {
+  const response = await requestApi(path, 'GET', undefined, signal)
+  if (!response.ok || !response.body) throw new Error('连接失败')
+  let buffer = ''
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk
+    let end
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const frame = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      if (frame.startsWith(':')) continue
+      const [event, data] = frame.split('\n')
+      receive({ type: event.slice(7), data: data.slice(6) })
+    }
   }
-  $('#history').scrollTop = $('#history').scrollHeight
+}
+
+function connectStream() {
+  source?.close()
+  running = undefined
+  connected = false
+  controls()
+  if (!bot) return
+  progress('正在连接…')
+  const path = '/bots/' + bot.id + '/stream'
+  const events = new EventSource('/api' + path)
+  const controller = new AbortController()
+  const stream = { close() { events.close(); controller.abort() } }
+  source = stream
+  let draft
+  function receive(event) {
+    if (source !== stream) return
+    if (!event.data) {
+      connected = false
+      progress('连接中断，正在重连…', true)
+      controls()
+      if (events.readyState === EventSource.CLOSED) {
+        events.close()
+        const failed = () => {
+          if (controller.signal.aborted) return
+          connected = false
+          progress('连接失败，请重新打开工作台', true)
+          controls()
+        }
+        readHostStream(path, controller.signal, receive).then(failed, failed)
+      }
+      return
+    }
+    const data = JSON.parse(event.data)
+    if (event.type !== 'status' && running !== data.runId) return
+    switch (event.type) {
+      case 'status':
+        connected = true
+        running = data.runId
+        if (data.messages) renderMessages(data.messages)
+        else if (data.userMessage) appendMessage(data.userMessage)
+        draft = running && appendMessage({ role: 'assistant streaming', content: data.partial || '' })
+        progress(running ? '正在回复…' : 'Enter 发送，Shift + Enter 换行')
+        break
+      case 'delta':
+        draft.firstChild.append(document.createTextNode(data.delta))
+        $('#history').scrollTop = $('#history').scrollHeight
+        break
+      case 'message':
+        draft?.remove()
+        draft = undefined
+        appendMessage(data.message)
+        break
+      case 'error':
+        progress(data.error, true)
+        break
+      case 'done':
+        draft?.remove()
+        running = undefined
+        if (data.status !== 'error') progress(data.status === 'aborted' ? '已停止' : '回复完成')
+        break
+    }
+    controls()
+  }
+  for (const type of ['status', 'delta', 'message', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 async function load(id) {
@@ -225,6 +383,7 @@ async function selectBot(item) {
   $('#first').hidden = Boolean(bot)
   $('#composer').reset()
   renderContacts()
+  connectStream()
   if (!bot) return renderMessages([])
   const [detail, chat, notes, catalog, plans] = results
   Object.assign(bot, detail.bot)
@@ -246,15 +405,19 @@ async function selectBot(item) {
 }
 
 submit('#composer', async ({ content }, form) => {
+  if (running || saving || !connected) return
   const active = bot
-  const { message } = await botApi('/messages', 'POST', { content })
+  const { userMessage } = await botApi('/messages', 'POST', { content, stream: true })
   if (active !== bot) return
   if (form.elements.content.value === content) form.reset()
-  const chat = await botApi('/messages')
-  if (active !== bot) return
-  renderMessages(chat.messages)
-  if (message.content !== content) notify('已遮蔽敏感内容')
+  if (userMessage.content !== content) notify('已遮蔽敏感内容')
   form.elements.content.focus()
+})
+on($('#stop'), 'click', async () => {
+  if (!running) return
+  const runId = running
+  await botApi('/abort', 'POST', { runId })
+  if (running === runId) progress('正在停止…')
 })
 $('#composer textarea').onkeydown = event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -282,7 +445,7 @@ submit('#config', async data => {
 $('#deleteBot').onclick = () => {
   const { id, name } = bot
   confirmDelete('删除「' + name + '」？',
-    '对话、人设、私有记忆、专属技能和定时巡检计划将一起删除。全局用户档案会保留。', async () => {
+    '对话、四件套和分身专属工作目录将一起删除。自选的外部目录和全局用户档案会保留。', async () => {
       await api('/bots/' + id, 'DELETE')
       drawer(false)
       await load()
@@ -401,3 +564,13 @@ submit('#plans', async () => {
 })
 
 load().catch(error => notify(error.message))
+
+api('/engines').then(result => {
+  engines = result.engines
+  renderRuntime()
+}).catch(() => {
+  engines = []
+  renderRuntime()
+})
+window.addEventListener('pagehide', () => source?.close())
+window.addEventListener('pageshow', event => { if (event.persisted) connectStream() })

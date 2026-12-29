@@ -1,4 +1,5 @@
 import { check, string } from '../store/files.mjs'
+import { abortBotTurn, currentTurn, probeEngines } from '../engines/index.mjs'
 
 async function jsonBody(req) {
   const chunks = []
@@ -14,12 +15,13 @@ async function jsonBody(req) {
   return body
 }
 
-export async function api(req, url, store, version, csrfToken) {
+export async function api(req, url, { store, version, csrfToken, env, streams, res }) {
   const method = req.method
   const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
   const route = method + ' ' + url.pathname
   switch (route) {
     case 'GET /api/health': return { ok: true, version }
+    case 'GET /api/engines': return { engines: await probeEngines(env) }
     case 'GET /api/bootstrap': {
       const bots = store.listBots()
       const availableSkills = bots.flatMap(bot => store.skills(bot.id).map(skill => ({ botId: bot.id, ...skill })))
@@ -39,7 +41,9 @@ export async function api(req, url, store, version, csrfToken) {
     case 'GET ': return { bot, soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
     case 'PATCH ': return { bot: store.updateBot(id, body) }
     case 'DELETE ':
+      check(!currentTurn(id, store), '请先停止当前回合再删除分身', 409)
       store.deleteBot(id)
+      streams.closeBot(id)
       return { ok: true }
     case 'PUT /soul': return { soul: store.soul(id, string(body.soul ?? body.content)) }
     case 'PUT /memory-doc': return { memoryDoc: store.memoryDoc(id, string(body.memoryDoc ?? body.content)) }
@@ -59,7 +63,17 @@ export async function api(req, url, store, version, csrfToken) {
       return { schedules: store.schedules(id, items) }
     }
     case 'GET /messages': return { messages: store.messages(id) }
-    case 'POST /messages': return { message: store.addMessage(id, body.content) }
+    case 'GET /stream': return streams.subscribe(id, res)
+    case 'POST /messages':
+      check(!currentTurn(id, store), '该分身正在回复，请先停止当前回合', 409)
+      if (body.stream === true) return streams.start(bot, body.content)
+      return { message: store.addMessage(id, body.content) }
+    case 'POST /abort': {
+      const run = currentTurn(id, store)
+      check(run && (!body.runId || body.runId === run.runId), '当前没有对应的运行中回合', 409)
+      abortBotTurn(run.runId)
+      return { runId: run.runId, status: 'stopping' }
+    }
     case 'POST /mark-read': return { bot: store.markRead(id) }
   }
   const memory = /^\/memories\/([^/]+)$/.exec(suffix)

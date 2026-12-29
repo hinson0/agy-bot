@@ -93,11 +93,11 @@ export function search(db, botId, query = '') {
   `).all(phrase, botId, literal)
 }
 
-export function appendMessage(db, botId, input) {
+export function appendMessage(db, botId, input, role = 'user') {
   const content = redactSecrets(string(input, true))
   db.prepare('INSERT OR IGNORE INTO threads VALUES(?,?)').run(randomUUID(), botId)
   const { id: thread } = db.prepare('SELECT id FROM threads WHERE bot_id=?').get(botId)
-  const message = { id: randomUUID(), role: 'user', content, createdAt: new Date().toISOString() }
+  const message = { id: randomUUID(), role, content, createdAt: new Date().toISOString() }
   db.prepare('INSERT INTO messages VALUES(?,?,?,?,?)').run(message.id, thread, message.role, content, message.createdAt)
   return message
 }

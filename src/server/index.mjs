@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { Store, getDataDir } from '../store/index.mjs'
 import { check } from '../store/files.mjs'
 import { api } from './api.mjs'
+import { createStreams } from './streams.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
 const panel = new URL('../../sidecars/panel/public/', import.meta.url)
@@ -46,6 +47,7 @@ function authorize(req, { hostToken, csrf, session, requireReadAuth }, cookieNam
 
 export function createPanelServer(env = process.env) {
   const store = new Store(getDataDir(env))
+  const streams = createStreams(store, env)
   const auth = {
     hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
     requireReadAuth: Boolean(env.ANTIGRAVITY_SIDECAR_UI_TOKEN),
@@ -88,13 +90,23 @@ export function createPanelServer(env = process.env) {
       }
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, auth, cookieName)
-      const result = await api(req, url, store, version, auth.csrf)
-      send(200, 'application/json', result)
+      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res })
+      if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {
+      if (res.headersSent) return res.destroy()
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
       send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
     }
   })
-  server.once('close', () => store.close())
+  const close = server.close.bind(server)
+  server.close = callback => {
+    const drained = streams.close()
+    return close(error => {
+      drained.then(() => {
+        store.close()
+        callback?.(error)
+      })
+    })
+  }
   return server
 }

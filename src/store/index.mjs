@@ -6,6 +6,10 @@ import { appendMessage, openDatabase, search, syncMemory } from './database.mjs'
 
 export { getDataDir, redactSecrets }
 
+function sessionKey(id, engine, cwd) {
+  return 'engineSessionId:' + slug(id) + ':' + JSON.stringify([engine, cwd])
+}
+
 const seed = {
   id: 'ci-bot', name: '巡检助手', role: '检查构建与测试结果',
   engine: 'agy', permissionMode: 'read-only',
@@ -132,6 +136,7 @@ export class Store {
         this.db.prepare('DELETE FROM ' + table + ' WHERE bot_id=?').run(id)
       }
       this.db.prepare('DELETE FROM meta WHERE key=?').run('memory:' + id)
+      this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('engineSessionId:' + id + ':*')
       rmSync(join(this.root, id), { recursive: true })
       this.db.exec('COMMIT')
     } catch (error) {
@@ -206,10 +211,32 @@ export class Store {
     this.getBot(id)
     return appendMessage(this.db, id, content)
   }
+
+  engineSessionId(id, engine, cwd) {
+    const key = sessionKey(id, engine, cwd)
+    return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value
+  }
+
+  saveReply(id, content, { engine, cwd, engineSessionId }) {
+    this.getBot(id)
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const message = appendMessage(this.db, id, content, 'assistant')
+      if (engineSessionId) {
+        const key = sessionKey(id, engine, cwd)
+        this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)
+      }
+      this.db.exec('COMMIT')
+      return message
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
 }
 
-export function compileBotContext({ dataDir, botId, query }) {
-  const store = new Store(dataDir)
+export function compileBotContext({ dataDir, botId, query, store: existing }) {
+  const store = existing ?? new Store(dataDir)
   try {
     const { mountedSkills } = store.getBot(botId)
     const notes = store.memories(botId, query).slice(0, 8).map(row => row.content)
@@ -220,6 +247,6 @@ export function compileBotContext({ dataDir, botId, query }) {
       '## 私有记忆\n' + notes.join('\n\n'), '## 专属技能\n' + skills.join('\n')
     ].join('\n\n')
   } finally {
-    store.close()
+    if (!existing) store.close()
   }
 }
