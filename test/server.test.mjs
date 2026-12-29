@@ -76,9 +76,18 @@ test('拒绝无凭证、伪造、跨站、错误端口和过期会话，允许�
   }
   for (const headers of [{ Origin: 'https://example.org' }, { Origin: 'http://127.0.0.1:1' },
     { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
-    assert.equal((await put({ ...auth, ...headers })).status, 403)
+    assert.equal((await put({ ...creds, ...headers })).status, 403)
     assert.equal((await request(path, 'GET', undefined, headers)).status, 403)
   }
+  for (const headers of [{ Origin: 'https://example.org' }, { Origin: 'http://127.0.0.1:1' }]) {
+    assert.equal((await put({ ...auth, ...headers })).status, 403)
+  }
+  for (const headers of [{ Origin: 'plugin://agy-bot' }, { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' }]) {
+    assert.equal((await put({ ...auth, ...headers })).status, 200)
+  }
+  const meta = await request('/_sidecar/get-conversation-metadata', 'POST', { conversationId: 'c1' }, { ...auth, Origin: 'plugin://agy-bot' })
+  assert.equal(meta.status, 200)
+  assert.deepEqual(await meta.json(), {})
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
     assert.equal((await request('/api/bots/ci-bot', method, {}, {})).status, 401)
   }
@@ -161,7 +170,7 @@ test('从 Sidecar 目录独立启动，优先使用宿主端口，缺少 SDK 仍
     rmSync(dataDir, { recursive: true, force: true })
   })
   const [banner] = await once(child.stdout, 'data')
-  const port = Number(banner.toString().trim().split(' ').at(-1))
+  const port = Number(banner.toString().trim().split(':').at(-1))
   assert.ok(port > 0)
   const origin = 'http://127.0.0.1:' + port
   const page = await fetch(origin + '/')
@@ -171,6 +180,33 @@ test('从 Sidecar 目录独立启动，优先使用宿主端口，缺少 SDK 仍
     method: 'POST', headers, body: JSON.stringify({ content: '独立模式' })
   })
   assert.equal((await response.json()).message.content, '独立模式')
+  // Verify ANTIGRAVITY_SIDECAR_WEB_PORT takes precedence over ANTIGRAVITY_SIDECAR_UI_PORT
+  const { createServer } = await import('node:net')
+  const probe = createServer()
+  probe.listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const webPort = probe.address().port
+  await new Promise(resolve => probe.close(resolve))
+  const webChild = spawn(process.execPath, ['main.mjs'], {
+    cwd: new URL('../sidecars/panel/', import.meta.url),
+    env: {
+      HOME: dataDir,
+      PLUGIN_DATA: dataDir,
+      PLUGIN_ROOT: join(dataDir, 'plugin'),
+      ANTIGRAVITY_SIDECAR_WEB_PORT: String(webPort),
+      ANTIGRAVITY_SIDECAR_UI_PORT: '1',
+      PORT: 'invalid'
+    }
+  })
+  t.after(async () => {
+    if (webChild.exitCode === null && webChild.signalCode === null) {
+      const exit = once(webChild, 'exit')
+      webChild.kill()
+      await exit
+    }
+  })
+  const [webBanner] = await once(webChild.stdout, 'data')
+  assert.equal(Number(webBanner.toString().trim().split(':').at(-1)), webPort)
 })
 
 test('拒绝伪造 Host 和顶层数组，空数组不能清空计划', async t => {

@@ -8,7 +8,10 @@ const element = (tag, text = '') => {
   return node
 }
 const csrf = $('meta[name=agy-bot-csrf]').content
-const token = window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token || new URLSearchParams(location.search).get('token')
+const rawSearch = typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+  ? (window.__ANTIGRAVITY_SIDECAR_SEARCH__.startsWith('?') ? window.__ANTIGRAVITY_SIDECAR_SEARCH__ : '?' + window.__ANTIGRAVITY_SIDECAR_SEARCH__)
+  : location.search
+const token = window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token || new URLSearchParams(rawSearch).get('token')
 if (token && location.protocol === 'http:') {
   const url = new URL(location.href)
   url.searchParams.delete('token')

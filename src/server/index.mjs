@@ -14,10 +14,11 @@ import { createScheduler } from '../scheduler/index.mjs'
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
 const panel = new URL('../../sidecars/panel/public/', import.meta.url)
 
-function preload() {
+function preload(env = process.env) {
   const require = createRequire(import.meta.url)
   const base = join(homedir(), '.gemini')
-  const paths = [join(base, 'antigravity', 'lib'), join(base, 'config')]
+  const appData = env.ANTIGRAVITY_APP_DATA_DIR?.trim()
+  const paths = [appData && join(appData, 'lib'), join(base, 'antigravity', 'lib'), join(base, 'config')].filter(Boolean)
   try {
     return readFileSync(require.resolve('sidecar_sdk/preload.js', { paths: [import.meta.dirname, ...paths] }))
   } catch {
@@ -34,15 +35,27 @@ function matches(actual, expected) {
   return typeof actual === 'string' && timingSafeEqual(digest(actual), digest(expected))
 }
 
-function authorize(req, { hostToken, csrf, session, requireReadAuth }, cookieName) {
+function isLoopbackHostHeader(host) {
+  return /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(host || '')
+}
+
+function isAllowedHostFrameOrigin(origin) {
+  return origin === undefined || origin === 'null' ||
+    (typeof origin === 'string' && /^(?:plugin|vscode-webview):\/\//i.test(origin))
+}
+
+function authorize(req, url, { hostToken, csrf, session, requireReadAuth }, cookieName) {
   const headers = req.headers
   const origin = headers.origin
-  check((origin === undefined || origin === 'http://' + headers.host) &&
-    headers['sec-fetch-site'] !== 'cross-site', '拒绝跨站访问', 403)
+  const providedToken = headers['x-sidecar-token'] ?? (req.method === 'GET' ? url.searchParams.get('token') : undefined)
+  const validToken = matches(providedToken, hostToken)
+  const sameOrigin = (origin === undefined || origin === 'http://' + headers.host) &&
+    headers['sec-fetch-site'] !== 'cross-site'
+  const trustedHostFrame = requireReadAuth && validToken && isAllowedHostFrameOrigin(origin)
+  check(sameOrigin || trustedHostFrame, '拒绝跨站访问', 403)
   if (req.method === 'GET' && !requireReadAuth) return
   const cookie = headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(cookieName + '='))
   const validSession = matches(cookie?.slice(cookieName.length + 1), session)
-  const validToken = matches(headers['x-sidecar-token'], hostToken)
   const validCsrf = matches(headers['x-agy-bot-csrf'], csrf)
   check(validToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
 }
@@ -67,7 +80,7 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
     csrf: randomToken(),
     session: randomToken()
   }
-  const sdk = preload()
+  const sdk = preload(env)
   const html = readFileSync(new URL('index.html', panel), 'utf8')
     .replaceAll('{{version}}', version).replace('{{csrf}}', auth.csrf)
     .replace('{{sdk}}', sdk ? `<script src="/preload.js?v=${version}"></script>` : '')
@@ -89,7 +102,7 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
     try {
       const port = req.socket.localPort
       check(['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(req.socket.remoteAddress) &&
-        ['127.0.0.1:' + port, 'localhost:' + port, '[::1]:' + port].includes(req.headers.host),
+        isLoopbackHostHeader(req.headers.host),
       '仅允许回环访问', 403)
       const url = new URL(req.url, 'http://' + req.headers.host)
       const cookieName = 'agy_bot_' + port
@@ -101,8 +114,12 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
         const asset = assets.get(url.pathname)
         if (asset) return send(200, ...asset)
       }
+      if (req.method === 'POST' && url.pathname === '/_sidecar/get-conversation-metadata') {
+        authorize(req, url, auth, cookieName)
+        return send(200, 'application/json', {})
+      }
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
-      authorize(req, auth, cookieName)
+      authorize(req, url, auth, cookieName)
       const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host, scheduler })
       if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {

@@ -239,7 +239,7 @@ console.log(JSON.stringify({ event: 'result', result: { response: '巡检已归�
   const post = (body, auth = headers) => fetch(base + '/run', { method: 'POST', headers: auth, body: JSON.stringify(body) })
   try {
     assert.equal((await post({}, {})).status, 401)
-    assert.equal((await post({}, { ...headers, Origin: 'null' })).status, 403)
+    assert.equal((await post({}, { ...headers, Origin: 'https://example.org' })).status, 403)
     assert.equal((await fetch(base + '/runs')).status, 401)
     assert.equal((await (await post({})).json()).run.status, 'skipped_precheck')
     assert.equal(store.messages(botId).length, 0)

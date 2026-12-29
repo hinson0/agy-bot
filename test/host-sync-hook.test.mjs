@@ -86,7 +86,7 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     assert.match(read(agent), /commandExecutionPolicy: auto/)
     rmSync(agent)
     assert.equal((await fetch(origin + '/api/sync-host', { method: 'POST' })).status, 401)
-    assert.equal((await fetch(origin + '/api/sync-host', { method: 'POST', headers: { ...headers, Origin: 'null' } })).status, 403)
+    assert.equal((await fetch(origin + '/api/sync-host', { method: 'POST', headers: { ...headers, Origin: 'https://example.org' } })).status, 403)
     assert.ok(!existsSync(agent))
     assert.equal((await call('/sync-host', 'POST')).written, 1)
     assert.equal((await call('/sync-host', 'POST')).written, 0)
