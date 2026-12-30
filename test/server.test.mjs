@@ -232,3 +232,43 @@ test('拒绝伪造 Host 和顶层数组，空数组不能清空计划', async t 
   assert.equal((await request('/api' + path, 'PUT', [])).status, 400)
   assert.equal((await api(path)).schedules.length, 1)
 })
+
+test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不会死循环', { timeout: 3000 }, async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const source = readFileSync(new URL('../sidecars/panel/public/app.js', import.meta.url), 'utf8')
+  const start = source.indexOf('function safeExternalUrl(')
+  const end = source.indexOf('function appendMessage(')
+  assert.ok(start > 0 && end > start, '未找到 renderMarkdown 源码区段')
+
+  let nodeCount = 0
+  function makeNode(tag, text = '') {
+    if (++nodeCount > 500) throw new Error('DOM 节点数量异常膨胀，疑似死循环')
+    const node = {
+      tag, textContent: text, className: '', style: {}, children: [],
+      append(...items) { this.children.push(...items) },
+      replaceChildren(...items) { this.children = [...items] }
+    }
+    return node
+  }
+  const sandbox = {
+    URL,
+    document: { createTextNode: text => makeNode('#text', text) },
+    element: (tag, text = '') => makeNode(tag, text),
+    navigator: {},
+    setTimeout,
+    notify: () => {}
+  }
+  runInNewContext(source.slice(start, end) + '\nthis.renderMarkdown = renderMarkdown;', sandbox)
+
+  const samples = [
+    '距离上一份早报一个小时，**又有 3 条新合并的技术更新**，参考 [**官方公告**](https://example.com/a) 和 ~~旧方案~~ 与 *斜体*。',
+    '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~'
+  ]
+  for (const md of samples) {
+    nodeCount = 0
+    const root = makeNode('div')
+    sandbox.renderMarkdown(root, md)
+    assert.ok(root.children.length > 0)
+  }
+})
