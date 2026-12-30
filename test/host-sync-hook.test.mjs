@@ -209,7 +209,8 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
       '@rules/bot-ci-bot.md',
       '@[plugin:agy-bot-ci-bot]',
       '@[Quote]\n@[plugin:agy-bot-ci-bot]',
-      '@[/tmp/plugins/agy-bot/rules/bot-巡检助手.md:L1]'
+      '@[/tmp/plugins/agy-bot/rules/bot-巡检助手.md:L1]',
+      '@[file:///tmp/plugins/agy-bot/rules/' + encodeURIComponent('bot-巡检助手.md') + ']'
     ]
     for (const alias of aliases) {
       store.soul(id, '最新人设 ' + alias)

@@ -3,8 +3,17 @@ import { Store, compileBotContext, getDataDir, redactSecrets } from '../src/stor
 import { internalMarker } from '../src/host-sync/internal.mjs'
 import { companionPluginName, ruleFileNames } from '../src/host-sync/names.mjs'
 
+function decodeChip(value) {
+  try {
+    return decodeURIComponent(value).normalize('NFC')
+  } catch {
+    return value.normalize('NFC')
+  }
+}
+
 function resolveBracketChip(rawChip, bots, ruleMap) {
-  const cleaned = rawChip.trim().replace(/:L\d+(?:-L?\d+)?$/i, '').replaceAll('\\', '/')
+  const stripped = rawChip.trim().replace(/^file:\/\//i, '').replace(/:L\d+(?:-L?\d+)?$/i, '').replaceAll('\\', '/')
+  const cleaned = decodeChip(stripped)
   if (!cleaned) return undefined
   const lower = cleaned.toLowerCase()
   for (const bot of bots) {
