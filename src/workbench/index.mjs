@@ -1,5 +1,5 @@
 import { Store, getDataDir, redactSecrets } from '../store/index.mjs'
-import { check, string } from '../store/files.mjs'
+import { check, save, string } from '../store/files.mjs'
 import { createEngineRuntime } from '../engines/index.mjs'
 import { getSyncRoot, syncHost as syncHostFiles } from '../host-sync/sync.mjs'
 import { createScheduler } from '../scheduler/index.mjs'
@@ -11,6 +11,7 @@ import {
   sendToTarget as sendToTargetImpl
 } from '../sessions/index.mjs'
 import { createQueueCoordinator } from './queue.mjs'
+import { listBotFiles, maxFileBytes, openBotFile, validateText } from '../store/bot-files.mjs'
 import { createEventHub } from './event-hub.mjs'
 
 function cloneSyncStatus(status) {
@@ -231,9 +232,9 @@ export function createWorkbench({
     return { bot, sync: performSyncHost() }
   }
 
-  function updateBot(id, patch) {
+  function updateBot(id, patch, maxBytes) {
     assertOpen()
-    const bot = store.updateBot(id, patch)
+    const bot = store.updateBot(id, patch, maxBytes)
     coordinator.resume(id)
     return { bot, sync: performSyncHost() }
   }
@@ -304,6 +305,56 @@ export function createWorkbench({
   function listMessages(id) {
     assertOpen()
     return store.messages(id)
+  }
+
+  function listFiles(id, root, path) {
+    assertOpen()
+    return listBotFiles(store, id, root, path)
+  }
+
+  function readFile(id, root, path) {
+    assertOpen()
+    const { content, revision } = openBotFile(store, id, root, path)
+    return { root, path, content, revision }
+  }
+
+  function writeFile(id, root, path, content, revision) {
+    assertOpen()
+    validateText(content)
+    const file = openBotFile(store, id, root, path)
+    check(revision === undefined || file.revision === revision, '文件或目录已变更，请重新打开', 409)
+    let effects
+    switch (root === 'home' && path) {
+      case 'bot.json':
+      case 'schedules.json': {
+        let config
+        try { config = JSON.parse(content) } catch { check(false, '请输入合法的 JSON') }
+        check(redactSecrets(content) === content, '配置中疑似包含凭据，请移除后保存')
+        if (path === 'bot.json') {
+          const current = store.getBot(id)
+          check(config && typeof config === 'object' && !Array.isArray(config) && Object.keys(config).length &&
+            Object.keys(config).every(key => Object.hasOwn(current, key)), '分身配置字段无效')
+          effects = updateBot(id, config, maxFileBytes)
+        } else {
+          // 调度器每轮都从 Store 读取计划，无需重启或立即触发巡检。
+          check(Array.isArray(config), '巡检计划应为数组')
+          effects = schedules(id, config, maxFileBytes)
+        }
+        break
+      }
+      case 'SOUL.md':
+      case 'MEMORY.md': {
+        const clean = redactSecrets(content)
+        validateText(clean)
+        if (path === 'SOUL.md') effects = { sync: updateSoul(id, clean).sync }
+        else updateMemoryDoc(id, clean)
+        break
+      }
+      default:
+        check(redactSecrets(content) === content, '内容疑似包含凭据，请移除后保存')
+        save(file.target, content, file.mode)
+    }
+    return { ...readFile(id, root, path), ...effects }
   }
 
   const coordinator = createQueueCoordinator({
@@ -380,10 +431,10 @@ export function createWorkbench({
     return eventHub.subscribe(botId, listener, options)
   }
 
-  function schedules(botId, items) {
+  function schedules(botId, items, maxBytes) {
     assertOpen()
     if (items !== undefined) check(Array.isArray(items), '请提供定时巡检列表')
-    const list = store.schedules(botId, items)
+    const list = store.schedules(botId, items, maxBytes)
     const latestRuns = list.flatMap(plan => scheduler.history(botId, plan.id, 1))
     return { schedules: list, latestRuns }
   }
@@ -432,6 +483,9 @@ export function createWorkbench({
     mountSkills,
     markRead,
     listMessages,
+    listFiles,
+    readFile,
+    writeFile,
     listQueue: coordinator.listQueue,
     editQueuedMessage: coordinator.editQueuedMessage,
     removeQueuedMessage: coordinator.removeQueuedMessage,

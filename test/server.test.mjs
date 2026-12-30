@@ -51,13 +51,13 @@ async function session(request, path = '/') {
 
 test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t => {
   const { request, auth } = await fixture(t)
-  for (const path of ['/', '/sidebar', '/app.js', '/app.css', '/assets/logo.svg']) {
+  for (const path of ['/', '/sidebar', '/app.js', '/bot-files.js', '/app.css', '/assets/logo.svg']) {
     const page = await request(path, 'GET', undefined, {})
     assert.equal(page.status, 200)
     assert.equal(page.headers.get('cache-control'), 'no-store, max-age=0')
     const body = await page.text()
     if (path === '/' || path === '/sidebar') {
-      for (const file of ['/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
+      for (const file of ['/app.js', '/bot-files.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
       assert.ok(!body.includes('innerHTML'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
     }
@@ -74,6 +74,20 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
     }
   }
   await session(request, '/sidebar?token=' + auth['X-Sidecar-Token'])
+})
+
+test('两入口都提供详情、文件和固定对话页签，编辑器支持快捷保存与放弃修改确认', async t => {
+  const { request } = await fixture(t)
+  for (const path of ['/', '/sidebar']) {
+    const html = await (await request(path)).text()
+    for (const label of ['详情', '文件', '对话']) assert.ok(html.includes('>' + label + '</button>'))
+    assert.ok(html.includes('aria-label="刷新目录树"'))
+    assert.ok(html.includes('aria-label="文件内容"'))
+    assert.ok(html.includes('放弃修改'))
+  }
+  const js = await (await request('/bot-files.js')).text()
+  assert.doesNotMatch(js, /innerHTML/)
+  for (const key of ['metaKey', 'ctrlKey', 'preventDefault', '未保存', 'revision']) assert.ok(js.includes(key), key)
 })
 
 test('输入框上方提供待发队列，运行中能继续发送且加塞无需选择打断方式', async t => {

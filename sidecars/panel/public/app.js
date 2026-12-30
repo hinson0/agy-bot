@@ -932,6 +932,7 @@ async function selectBot(item) {
     .map(path => api(base + path))) : []
   if (run !== generation) return
   bot = item
+  files.setBot(bot?.id)
   $('#settings').hidden = $('#composer').hidden = !bot
   $('#first').hidden = Boolean(bot)
   toggleRuntime(false)
@@ -1249,6 +1250,7 @@ $('#deleteBot').onclick = () => {
   confirmDelete('删除「' + name + '」？',
     '对话、四件套和分身专属工作目录将一起删除。自选的外部目录和全局用户档案会保留。', async () => {
       await api('/bots/' + id, 'DELETE')
+      files.forget(id)
       if (narrow.matches) drawer(false)
       await load()
     })
@@ -1467,6 +1469,31 @@ function renderPlans({ schedules: items, latestRuns }) {
   latestRuns.forEach(showRun)
 }
 $('#addPlan').onclick = () => editPlan()
+
+const files = createFileWorkspace({
+  api, notify,
+  revealCanvas() {
+    if (narrow.matches) drawer(false)
+  },
+  async afterSave(result) {
+    const active = bot
+    if (result.bot) {
+      applyConfig(active, result.bot)
+      for (const input of $('#config').elements) if (input.name) input.value = active[input.name]
+      $('#empty h1').textContent = active.name
+      $('#empty p').textContent = active.role
+      renderContacts()
+      renderRuntime()
+    }
+    if (result.path === 'SOUL.md') $('#soul textarea').value = result.content
+    if (result.path === 'MEMORY.md') await refreshNotes()
+    if (result.schedules) renderPlans(result)
+    if (result.bot || result.path.startsWith('skills/')) {
+      const catalog = await botApi('/skills')
+      if (bot === active) renderSkills(catalog)
+    }
+  }
+})
 
 load().catch(error => notify(error.message))
 

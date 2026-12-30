@@ -337,3 +337,60 @@ article.receipt time { display: none; }
 .plan-actions button:last-child, .plan .failed { color: var(--ab-danger); }
 .plan b { font-size: 12px; }
 .plan p { white-space: pre-wrap; }
+
+/* 对话与文件共用主画布，切换时保留对话、输入框和队列。 */
+#chatPane, #filePane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#current, #picker { flex: 0 1 auto; max-width: 35%; }
+main header { flex: none; }
+#canvasTabs, #panelTabs, #canvasTabs > div { display: flex; align-items: center; gap: 3px; }
+#canvasTabs { flex: 1; overflow-x: auto; padding: 3px; scrollbar-width: thin; }
+#canvasTabs > *, #panelTabs button { flex: none; }
+#canvasTabs button, #panelTabs button, #refreshFiles, #fileTree button {
+  border: none; color: var(--ab-muted); background: transparent;
+}
+#canvasTabs button, #panelTabs button { padding: 6px 10px; }
+#canvasTabs > div { border-radius: 8px; gap: 0; }
+#canvasTabs > div > [role=tab] {
+  max-width: 160px; display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; padding-right: 4px;
+}
+#canvasTabs > div > button:last-child { padding: 4px 7px; font-size: 17px; line-height: 1; }
+#canvasTabs button:hover, #panelTabs button:hover, #fileTree button:hover, #fileTree summary:hover, #refreshFiles:hover {
+  color: var(--ab-primary); background: var(--ab-tint);
+}
+#panelTabs [aria-selected=true], #chatTab[aria-selected=true], #canvasTabs div:has([aria-selected=true]), #fileTree [aria-current=true] {
+  background: var(--ab-tint); color: var(--ab-primary);
+}
+#canvasTabs [aria-selected=true] { color: var(--ab-primary); }
+#canvasTabs .dirty::before {
+  display: inline-block; content: ''; width: 7px; height: 7px; margin-right: 6px;
+  border-radius: 50%; background: var(--ab-primary); vertical-align: 1px;
+}
+#filePane { padding: 0 var(--pad) 14px; gap: 8px; }
+#filePane > .row { padding-top: 12px; }
+#filePath { overflow-wrap: anywhere; }
+#saveFile { flex: none; }
+#fileBuffer { flex: 1; min-height: 0; }
+#fileBuffer textarea {
+  height: 100%; margin: 0; resize: none; tab-size: 2; padding: 14px;
+  font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#fileStatus.failed, #discardFile [value=discard] { color: var(--ab-danger); }
+#filesPanel { padding: 0 8px 18px; }
+#filesPanel > .row { padding: 6px 4px; border-bottom: 1px solid var(--ab-border); }
+#fileTree { padding-block: 6px; overflow-x: auto; }
+#fileTree details { margin: 0; }
+#fileTree details > div { padding-left: 16px; }
+#fileTree summary, #fileTree button {
+  padding: 6px; text-align: left; font-size: 13px; border-radius: 6px; color: var(--ab-text);
+}
+#fileTree > details > summary { font-weight: 650; }
+#fileTree button { width: 100%; justify-content: flex-start; font-weight: 400; }
+#fileTree button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#fileTree button svg { width: 16px; height: 16px; flex: none; color: var(--ab-muted); }
+#fileTree small { display: block; padding: 6px; }
+#fileTree summary:focus-visible, #fileTree button:focus-visible { outline-offset: -2px; }
+@container (max-width: 540px) {
+  main header .row { flex-wrap: wrap; }
+  #current, #picker { flex: 1; max-width: none; }
+  #canvasTabs { order: 1; flex-basis: 100%; }
+}

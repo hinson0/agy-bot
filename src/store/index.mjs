@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdirSync, renameSync, rmSync } from 'node:fs'
+import { lstatSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
 import { appendMessage, openDatabase, recallMemories, safeRollback, search, syncMemory } from './database.mjs'
@@ -80,7 +80,13 @@ export class Store {
         this.db.prepare("INSERT INTO meta VALUES('initialized','1')").run()
       }
       for (const id of this.botIds()) {
-        if (exists(this.path(id, 'bot.json'))) this.memoryDoc(id)
+        if (exists(this.path(id, 'bot.json'))) {
+          this.memoryDoc(id)
+          for (const name of ['memory', 'workspace']) {
+            const path = this.path(id, name)
+            if (!lstatSync(path, { throwIfNoEntry: false })) directory(path)
+          }
+        }
       }
     } catch (error) {
       this.close()
@@ -149,7 +155,7 @@ export class Store {
     check(!exists(dir), '分身标识已存在', 409)
     directory(dir)
     try {
-      directory(join(dir, 'skills'))
+      for (const name of ['skills', 'memory', 'workspace']) directory(join(dir, name))
       this.writeBot(bot)
       this.soul(bot.id, input.soul ?? '')
       this.schedules(bot.id, input.schedules ?? [])
@@ -161,17 +167,17 @@ export class Store {
     }
   }
 
-  writeBot(bot) {
-    saveJson(this.path(bot.id, 'bot.json'), bot)
+  writeBot(bot, maxBytes) {
+    saveJson(this.path(bot.id, 'bot.json'), bot, maxBytes)
     return bot
   }
 
-  updateBot(id, input) {
+  updateBot(id, input, maxBytes) {
     check(input.id === undefined || input.id === id, '无法更改分身标识')
     const bot = botConfig(input, this.getBot(id))
     const names = this.skills(id).map(skill => skill.name)
     check(bot.mountedSkills.every(name => names.includes(name)), '请先创建专属技能')
-    return this.writeBot(bot)
+    return this.writeBot(bot, maxBytes)
   }
 
   incrementUnread(bot) {
@@ -272,11 +278,11 @@ export class Store {
     return { name, content: doc }
   }
 
-  schedules(id, items) {
+  schedules(id, items, maxBytes) {
     const path = this.path(id, 'schedules.json')
     if (items === undefined) return schedules(JSON.parse(read(path)), this.webhookOptions, true)
     const plans = schedules(items, this.webhookOptions)
-    saveJson(path, plans)
+    saveJson(path, plans, maxBytes)
     return plans
   }
 

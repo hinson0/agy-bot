@@ -692,8 +692,11 @@ for await (const line of createInterface({input:process.stdin})) {
       assert.equal(params.expectedTurnId, turnId)
       assert.equal(params.threadId, threadId)
       assert.match(params.input[0].text, /优先/)
-      reply({turnId})
-      progress('收到')
+      // 强制确认与首段输出共用一次写入，覆盖同一批次解析时的事件顺序。
+      process.stdout.write([
+        {id, result:{turnId}},
+        {method:'item/agentMessage/delta', params:{threadId,turnId,itemId:'reply',delta:'收到'}}
+      ].map(value => JSON.stringify(value)).join('\\n') + '\\n')
       complete()
       break
     default: process.exit(1)

@@ -167,12 +167,16 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         run.event('receipt', { message: userMessage })
         return { status: 'running', runId, userMessage }
       }
+      // 同一批驱动输出可能同时含加塞确认和正文，须先完成队列变更与用户回执。
+      const pending = run.pendingOutput = []
       run.injection = inject()
       try {
         const result = await run.injection
         if (result) return result
       } finally {
         run.injection = undefined
+        run.pendingOutput = undefined
+        for (const emit of pending) emit()
       }
     }
     // 回合可能在等待驱动确认时已自然结束，不能把正常终稿改写成中断片段。
@@ -265,8 +269,12 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
             run.activity = clean
             event('activity', { activity: clean, startedAt: run.startedAt })
           },
-          onDelta(chunk) {
+          onDelta: function emitChunk(chunk) {
             if (controller.signal.aborted || !active.has(runId) || !chunk) return
+            if (run.pendingOutput) {
+              run.pendingOutput.push(() => emitChunk(chunk))
+              return
+            }
             if (!run.hasText) {
               run.hasText = true
               run.activity = '正在生成回复…'

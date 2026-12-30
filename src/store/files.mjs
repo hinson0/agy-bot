@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -54,19 +54,26 @@ export function read(path) {
   return readFileSync(path, 'utf8')
 }
 
-export function save(path, value) {
-  const tmp = path + '.' + randomUUID() + '.tmp'
+export function save(path, value, mode = 0o600) {
+  const tmp = join(dirname(path), '.' + randomUUID() + '.tmp')
+  const fd = openSync(tmp, 'wx', 0o600)
   try {
-    writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' })
+    try {
+      writeFileSync(fd, value)
+      fchmodSync(fd, mode)
+    } finally {
+      closeSync(fd)
+    }
     renameSync(tmp, path)
   } finally {
     try { rmSync(tmp, { force: true }) } catch { /* 清理失败不能覆盖写入错误 */ }
   }
 }
 
-export function saveJson(path, value) {
+export function saveJson(path, value, maxBytes = Infinity) {
   const raw = JSON.stringify(value, null, 2)
   check(redactSecrets(raw) === raw, '配置中疑似包含凭据，请移除后保存')
+  check(Buffer.byteLength(raw) + 1 <= maxBytes, '格式化后的配置超过文件大小限制', 413)
   save(path, raw + '\n')
 }
 

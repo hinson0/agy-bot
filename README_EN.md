@@ -28,6 +28,14 @@ A pulse indicates a running bot. When a chat or relay reply finishes with no vis
 | Type `@` in the workspace and select another bot or chat | The current bot analyzes recent messages. The default read-only mode leaves the target idle. |
 | Switch the chip to 读完传话 (Read and relay) and send | Preview the target's latest message, relay the composer text and see a receipt. Relays stop after one hop. If the host API is unavailable, the offline outbox retains the message for the regular chat. This version does not retry automatically. |
 
+## Edit bot files
+
+Open bot settings at the top right and select 文件 (Files). Expand a folder and click a file to open an editor tab beside the conversation. Refresh the tree to see files added elsewhere. Set an existing absolute working directory under 详情 (Details) to browse an external project. Leaving it blank shows only the bot home.
+
+- Click 保存 (Save) or press ⌘/Ctrl + S. A dot marks an unsaved tab. Closing it asks for confirmation. Each bot keeps its own tabs and drafts in page memory. Save before reloading.
+- Persona and bot configuration changes sync to the host. Memory edits update the search index. Schedule changes take effect on the next scheduler check. If another window changed a file, copy your draft before reopening the file to compare.
+- The editor supports existing UTF-8 text files up to 512 KB. Folders load on demand, up to 24 levels and 512 entries per folder. The tree skips symbolic links, locks, temporary files, `.git` and `node_modules`. Filesystem roots, your home directory and paths overlapping bot data cannot be mounted.
+
 ## Message queue
 
 Keep sending while a bot is busy. Each bot has its own queue above the composer. The next message runs when the current turn finishes, fails or is stopped. Restarting the workspace resumes pending messages.

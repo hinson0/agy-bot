@@ -8,6 +8,7 @@
   <link rel="icon" href="/assets/logo.svg?v={{version}}">
   {{sdk}}
   <link rel="stylesheet" href="/app.css?v={{version}}">
+  <script src="/bot-files.js?v={{version}}" defer></script>
   <script src="/app.js?v={{version}}" defer></script>
 </head>
 <body>
@@ -26,6 +27,9 @@
         <span id="activeTurn" class="pulse" role="img" aria-label="运行中" hidden></span>
         <strong id="current"></strong>
         <select id="picker" aria-label="切换分身"></select>
+        <div id="canvasTabs" role="tablist" aria-label="主画布">
+          <button id="chatTab" role="tab" aria-selected="true" aria-controls="chatPane">对话</button>
+        </div>
         <button type="button" id="unread" title="标为已读" hidden></button>
         <span class="badge" id="otherUnread" title="其他分身的未读回复" hidden></span>
         <button class="new icon compact" aria-label="新建分身">＋</button>
@@ -35,6 +39,7 @@
       </div>
       <small id="syncWarning" role="alert" hidden></small>
     </header>
+    <div id="chatPane" role="tabpanel" aria-labelledby="chatTab">
     <section id="history" aria-label="对话记录">
       <div id="empty">
         <svg class="portrait" viewBox="0 0 156 116" aria-hidden="true">
@@ -81,10 +86,26 @@
         </div>
       </form>
     </footer>
+    </div>
+    <section id="filePane" role="tabpanel" hidden>
+      <div class="row">
+        <small id="filePath"></small>
+        <button id="saveFile" class="primary" title="保存（⌘ / Ctrl + S）" disabled>保存</button>
+      </div>
+      <div id="fileBuffer"></div>
+      <small id="fileStatus" role="status"></small>
+    </section>
   </main>
   <div id="shade" hidden></div>
   <aside id="drawer" aria-label="分身设置" inert>
-    <header>分身设置<button class="icon" id="close" aria-label="关闭设置">×</button></header>
+    <header>
+      <div id="panelTabs" role="tablist" aria-label="分身设置">
+        <button role="tab" id="detailTab" aria-controls="detailPanel" aria-selected="true">详情</button>
+        <button role="tab" id="filesTab" aria-controls="filesPanel" aria-selected="false" tabindex="-1">文件</button>
+      </div>
+      <button class="icon" id="close" aria-label="关闭设置">×</button>
+    </header>
+    <div id="detailPanel" role="tabpanel" aria-labelledby="detailTab">
     <button class="compact profile">全局用户档案</button>
     <div id="settings">
       <div id="tabs">
@@ -133,8 +154,34 @@
       </form>
       <div class="row danger"><strong>危险操作</strong><button id="deleteBot">删除分身</button></div>
     </div>
+    </div>
+    <section id="filesPanel" role="tabpanel" aria-labelledby="filesTab" hidden>
+      <div class="row">
+        <strong>目录</strong>
+        <button id="refreshFiles" class="icon" aria-label="刷新目录树" title="刷新目录树">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></svg>
+        </button>
+      </div>
+      <div id="fileTree"></div>
+    </section>
   </aside>
 
+  <template id="textEditor">
+    <textarea aria-label="文件内容" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  </template>
+  <template id="fileIcon">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5"/></svg>
+  </template>
+  <dialog id="discardFile" aria-labelledby="discardTitle">
+    <form method="dialog">
+      <h2 id="discardTitle">放弃未保存的修改？</h2>
+      <p></p>
+      <div class="actions">
+        <button value="cancel" autofocus>继续编辑</button>
+        <button value="discard">放弃修改</button>
+      </div>
+    </form>
+  </dialog>
   <template id="engineFields">
     <details class="providers">
       <summary></summary>

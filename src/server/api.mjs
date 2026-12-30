@@ -1,15 +1,25 @@
 import { check, string } from '../store/files.mjs'
 
-async function jsonBody(req) {
+export const botFileRoute = /^\/api\/bots\/([^/]+)\/(files?)$/
+
+async function jsonBody(req, fileRequest) {
   const chunks = []
+  // 文件正文按解码后的 UTF-8 字节数校验；预留 JSON 转义所需的传输空间。
+  const limit = fileRequest ? 4 * 1024 * 1024 : 1024 * 1024
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    check(size <= 1024 * 1024, '内容超过 1 MB', 413)
+    check(size <= limit, '请求内容过大', 413)
     chunks.push(chunk)
   }
   if (!size) return {}
-  const body = JSON.parse(Buffer.concat(chunks).toString())
+  let raw
+  try {
+    raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+  } catch {
+    check(false, '请求必须使用 UTF-8 编码')
+  }
+  const body = JSON.parse(raw)
   check(body && typeof body === 'object' && !Array.isArray(body), '请提供 JSON 对象')
   return body
 }
@@ -20,7 +30,17 @@ async function jsonBody(req) {
  */
 export async function api(req, url, { workbench, sse, res, version, csrfToken }) {
   const method = req.method
-  const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
+  const file = botFileRoute.exec(url.pathname)
+  const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req, file) : {}
+  if (file) {
+    const id = decodeURIComponent(file[1])
+    const root = url.searchParams.get('root') ?? undefined
+    const path = url.searchParams.get('path') ?? ''
+    if (file[2] === 'files' && method === 'GET') return workbench.listFiles(id, root, path)
+    if (file[2] === 'file' && method === 'GET') return workbench.readFile(id, root, path)
+    if (file[2] === 'file' && method === 'PUT') return workbench.writeFile(id, root, path, body.content, body.revision)
+    check(false, '文件接口不支持此操作', 405)
+  }
   const route = method + ' ' + url.pathname
   switch (route) {
     case 'GET /api/health': return { ok: true, version, sync: workbench.getSyncStatus() }
