@@ -32,7 +32,7 @@ export function redactSecrets(text) {
   return string(text)
     .replace(/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g, '[REDACTED]')
     .replace(/\b(Bearer|Basic)[ \t]+[^\s"',;]+/gi, '$1 [REDACTED]')
-    .replace(/(["']?\b[\w-]{0,80}(?:api[ _-]?key|token|secret(?:[_-]?key)?|password|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, '$1[REDACTED]')
+    .replace(/(["']?\b[\w-]{0,80}(?:api[ _-]?key|token|secret(?:[_-]?key)?|password|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&"']+)/gi, '$1[REDACTED]')
     .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REDACTED]@')
     .replace(/\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ya29\.)[\w.-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[REDACTED]')
 }

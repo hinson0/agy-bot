@@ -1816,6 +1816,7 @@ function connectStream() {
           renderQueue(data.queue)
           if (bot.tidyCursor !== data.tidyUpStatus.lastMessageCursor) refreshNotes().catch(error => notify(error.message))
           renderTidyStatus(data.tidyUpStatus)
+          if (data.update) applyUpdateSnapshot(data.update)
           files.refreshMemory()
           data.botStates?.forEach(updateBotState)
           // 快照到达时订阅已生效，连线前刚完成的回复也已展示。
@@ -2692,11 +2693,14 @@ function renderUpdateDialog() {
   summary.replaceChildren(verLine, el('div', { class: 'update-meta', text: metaParts.join(' · ') }))
 
   const feedback = $('#updateFeedback')
+  const copyBtn = $('#updateCopyCmdBtn')
   feedback.className = 'update-feedback'
+  feedback.replaceChildren()
+  copyBtn.hidden = true
   if (snap.applying) {
     feedback.hidden = false
     feedback.classList.add('warn')
-    feedback.textContent = '正在执行插件禁用、重装与重新启用，sidecar 重载完成后将自动刷新工作台…'
+    feedback.textContent = '正在执行插件禁用、重装与重新启用，Sidecar 重载完成后将自动刷新工作台…'
   } else if (snap.lastError) {
     feedback.hidden = false
     feedback.classList.add('error')
@@ -2704,13 +2708,17 @@ function renderUpdateDialog() {
   } else if (snap.lastResult?.status === 'failed' && snap.lastResult.error) {
     feedback.hidden = false
     feedback.classList.add('error')
-    feedback.textContent = '上次更新未完成：' + snap.lastResult.error
+    const cmd = snap.lastResult.installCommand || snap.installCommand
+    feedback.append(
+      el('div', { text: '上次更新未完成：' + snap.lastResult.error }),
+      el('code', { class: 'update-cmd', text: cmd })
+    )
+    copyBtn.hidden = false
   } else if (snap.notice) {
     feedback.hidden = false
     feedback.textContent = snap.notice
   } else {
     feedback.hidden = true
-    feedback.textContent = ''
   }
 
   const warnings = updateConfirmState?.warnings?.length ? updateConfirmState.warnings : (snap.hasUpdate ? buildUpdateWarnings(snap) : [])
@@ -2731,7 +2739,7 @@ function renderUpdateDialog() {
     notesNode.replaceChildren()
     renderMarkdown(notesNode, release.body || '本次发布未附带更新说明。')
     const link = $('#updateReleaseLink')
-    const safeUrl = safeExternalUrl(release.url || snap.repoUrl)
+    const safeUrl = safeExternalUrl(release.url) || safeExternalUrl(snap.repoUrl)
     if (safeUrl) {
       link.href = safeUrl
       link.hidden = false
@@ -2764,8 +2772,20 @@ function renderUpdateDialog() {
       : '一键更新'
 }
 
+function normalizeVer(raw) {
+  return String(raw || '').trim().replace(/^[vV]/, '').split('+')[0]
+}
+
 function applyUpdateSnapshot(next) {
   if (!next || typeof next !== 'object') return
+  const prev = updateState
+  if (prev && (
+    prev.latestRelease?.version !== next.latestRelease?.version ||
+    Boolean(prev.busy?.busy) !== Boolean(next.busy?.busy) ||
+    Boolean(prev.isLocalSource) !== Boolean(next.isLocalSource)
+  )) {
+    updateConfirmState = null
+  }
   updateState = next
   renderUpdateTriggers()
   if ($('#updateDialog')?.open) renderUpdateDialog()
@@ -2780,47 +2800,68 @@ function stopUpdateReloadWatch() {
 
 function watchUpdateReload(fromVersion) {
   stopUpdateReloadWatch()
-  const deadline = Date.now() + 90_000
+  const deadline = Date.now() + 240_000
+  const baseline = normalizeVer(fromVersion)
   let sawDisconnect = false
 
   async function poll() {
     if (Date.now() > deadline) {
       stopUpdateReloadWatch()
       notify('等待自动重载超时，可手动刷新页面或复制安装命令核查')
+      const copyBtn = $('#updateCopyCmdBtn')
+      if (copyBtn) copyBtn.hidden = false
       try {
         applyUpdateSnapshot(await api('/update'))
-      } catch { /* sidecar 可能仍在重启 */ }
+      } catch { /* Sidecar 可能仍在重启 */ }
       return
     }
+    const probe = new AbortController()
+    const probeTimeout = setTimeout(() => probe.abort(), 4000)
     try {
-      const healthRes = await requestApi('/health', 'GET')
+      const healthRes = await requestApi('/health', 'GET', undefined, probe.signal)
+      clearTimeout(probeTimeout)
       if (healthRes.ok) {
         const health = await healthRes.json()
-        if (health.version && health.version !== fromVersion) {
+        if (health.version && normalizeVer(health.version) !== baseline) {
           stopUpdateReloadWatch()
-          notify('已更新至 v' + health.version + '，正在刷新工作台…')
+          notify('已更新至 v' + normalizeVer(health.version) + '，正在刷新工作台…')
           setTimeout(() => window.location.reload(), 300)
           return
         }
         const snap = await api('/update')
         applyUpdateSnapshot(snap)
         if (!snap.applying) {
-          if (snap.lastResult?.status === 'succeeded' || sawDisconnect) {
+          if (snap.lastResult?.status === 'failed') {
+            stopUpdateReloadWatch()
+            notify('更新失败，请查看弹窗内的错误说明与安装命令')
+            return
+          }
+          if (snap.lastResult?.status === 'succeeded') {
             stopUpdateReloadWatch()
             notify('插件重载完成，正在刷新工作台…')
             setTimeout(() => window.location.reload(), 300)
             return
           }
-          if (snap.lastResult?.status === 'failed') {
+          if (sawDisconnect) {
             stopUpdateReloadWatch()
-            notify('更新失败，请查看弹窗错误说明')
+            notify('插件已重新连接，但未能确认更新结果，请核对当前版本号')
             return
           }
         }
-      } else {
+      } else if (healthRes.status === 401 || healthRes.status === 403) {
+        stopUpdateReloadWatch()
+        if (sawDisconnect) {
+          notify('插件已重启，正在刷新会话…')
+          setTimeout(() => window.location.reload(), 300)
+        } else {
+          notify('会话已过期，请重新打开工作台查看更新结果')
+        }
+        return
+      } else if (healthRes.status >= 502 && healthRes.status <= 504) {
         sawDisconnect = true
       }
     } catch {
+      clearTimeout(probeTimeout)
       sawDisconnect = true
     }
     updateReloadTimer = setTimeout(poll, 1500)
@@ -2837,6 +2878,10 @@ async function openUpdateDialog() {
   try {
     applyUpdateSnapshot(await api('/update'))
   } catch (error) {
+    const feedback = $('#updateFeedback')
+    feedback.hidden = false
+    feedback.className = 'update-feedback error'
+    feedback.textContent = '获取更新状态失败：' + error.message
     notify(error.message)
   }
 }
@@ -2851,15 +2896,31 @@ on($('#updateCheckBtn'), 'click', async () => {
     renderUpdateTriggers()
     renderUpdateDialog()
   }
-  const snap = await api('/update/check', 'POST', {})
-  updateConfirmState = null
-  applyUpdateSnapshot(snap)
+  try {
+    const snap = await api('/update/check', 'POST', {})
+    updateConfirmState = null
+    applyUpdateSnapshot(snap)
+  } catch (error) {
+    if (updateState) {
+      updateState = { ...updateState, checking: false }
+      renderUpdateTriggers()
+      renderUpdateDialog()
+    }
+    throw error
+  }
 })
 
 on($('#updateAutoCheck'), 'change', async e => {
-  const snap = await api('/update/preferences', 'PATCH', { autoCheck: e.target.checked })
-  applyUpdateSnapshot(snap)
-  notify(snap.autoCheck ? '已开启自动检查更新' : '已关闭自动检查更新')
+  const input = e.target
+  input.disabled = true
+  try {
+    const snap = await api('/update/preferences', 'PATCH', { autoCheck: input.checked })
+    applyUpdateSnapshot(snap)
+    notify(snap.autoCheck ? '已开启自动检查更新' : '已关闭自动检查更新')
+  } finally {
+    input.disabled = false
+    renderUpdateDialog()
+  }
 })
 
 on($('#updateSkipBtn'), 'click', async () => {
@@ -2871,7 +2932,7 @@ on($('#updateSkipBtn'), 'click', async () => {
 })
 
 on($('#updateCopyCmdBtn'), 'click', async () => {
-  const cmd = updateState?.installCommand || 'agy plugin install https://github.com/hinson0/agy-bot'
+  const cmd = updateState?.lastResult?.installCommand || updateState?.installCommand || 'agy plugin install https://github.com/hinson0/agy-bot'
   try {
     await navigator.clipboard.writeText(cmd)
     notify('已复制：' + cmd)
@@ -2885,7 +2946,8 @@ on($('#updateApplyBtn'), 'click', async () => {
   const confirmed = $('#updateConfirmCheck').checked
   const body = {
     confirmBusy: confirmed && Boolean(updateState.busy?.busy || updateConfirmState?.requireBusyConfirm),
-    confirmLocalSource: confirmed && Boolean(updateState.isLocalSource || updateConfirmState?.requireLocalSourceConfirm)
+    confirmLocalSource: confirmed && Boolean(updateState.isLocalSource || updateConfirmState?.requireLocalSourceConfirm),
+    targetVersion: updateState.latestRelease?.version
   }
   const fromVersion = updateState.currentVersion
   try {
@@ -2907,6 +2969,18 @@ on($('#updateApplyBtn'), 'click', async () => {
       $('#updateConfirmCheck').checked = false
       renderUpdateDialog()
       notify('请先确认风险提示再继续更新')
+      return
+    }
+    if (error.status === 409 && error.payload?.code === 'ALREADY_APPLYING') {
+      try { applyUpdateSnapshot(await api('/update')) } catch { /* 保留原提示 */ }
+      watchUpdateReload(fromVersion)
+      notify(error.message)
+      return
+    }
+    if (error.status === 409 && error.payload?.code === 'VERSION_CHANGED') {
+      updateConfirmState = null
+      try { applyUpdateSnapshot(await api('/update')) } catch { /* 保留原提示 */ }
+      notify(error.message)
       return
     }
     throw error
@@ -2961,6 +3035,7 @@ api('/engines').then(result => {
 // 隐藏的工作台不占用查看订阅，重新可见时用全量快照补齐离开期间的变化。
 document.addEventListener('visibilitychange', connectStream)
 window.addEventListener('pagehide', () => {
+  stopUpdateReloadWatch()
   source?.close()
   source = undefined
 })

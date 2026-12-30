@@ -75,10 +75,7 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
     case 'POST /api/update/check': return await workbench.checkUpdate({ manual: true })
     case 'PATCH /api/update/preferences': return workbench.updatePreferences(body)
     case 'POST /api/update/apply': {
-      const result = workbench.applyUpdate({
-        confirmBusy: body.confirmBusy === true,
-        confirmLocalSource: body.confirmLocalSource === true
-      })
+      const result = workbench.applyUpdate(body)
       res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify(result))
       return

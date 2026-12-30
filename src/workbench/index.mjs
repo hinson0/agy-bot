@@ -46,7 +46,7 @@ function cloneSyncStatus(status) {
 
 /**
  * Workbench 单一深模块外部接缝：
- * 协调对话、传话、巡检与记忆整理的互斥和待发队列交接，
+ * 协调对话、传话、巡检、记忆整理与插件版本更新的互斥和待发队列交接，
  * 统一管理分身文件、宿主同步、事件快照与关闭顺序。
  */
 export function createWorkbench({
@@ -77,7 +77,7 @@ export function createWorkbench({
   let hostSession
   try {
     engine = createEngineRuntime({ drivers: ports.drivers ?? [] })
-    eventHub = createEventHub({ store, engine, tidyStatus: id => tidy.status(id) })
+    eventHub = createEventHub({ store, engine, tidyStatus: id => tidy.status(id), updateStatus: () => updater.getSnapshot() })
     hostSession = ports.hostSession === undefined ? createAgentApiHostSessionPort() : ports.hostSession
     check(typeof hostSession?.deliver === 'function', 'HostSessionPort 缺少 deliver 方法')
     const routineIo = {
@@ -138,11 +138,9 @@ export function createWorkbench({
       if (qLen > 0) { queuedMessages += qLen; affected.add(bot.name) }
     }
     const deliveries = inflightDeliveries.size
-    if (deliveries > 0) {
-      for (const botId of inflightDeliveries.values()) {
-        const match = bots.find(b => b.id === botId)
-        if (match) affected.add(match.name)
-      }
+    for (const botId of inflightDeliveries.values()) {
+      const match = bots.find(b => b.id === botId)
+      if (match) affected.add(match.name)
     }
     const reasons = []
     if (turns) reasons.push(`${turns} 个分身正在回复`)
@@ -223,7 +221,7 @@ export function createWorkbench({
     updater.start()
   }
 
-  // 先拒绝新请求、停止出队、中止整理与传话，再停巡检，等待整理进程与临时目录回收。
+  // 先拒绝新请求、停止出队、中止整理与传话，再依次停止更新检查与巡检，等待整理进程与临时目录回收。
   // 中止剩余回合并等投递收尾后，依次关闭订阅与 SQLite。单步失败不阻断后续清理。
   function close() {
     if (closePromise) return closePromise

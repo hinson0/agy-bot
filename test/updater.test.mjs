@@ -301,19 +301,22 @@ process.exit(0);
     assert.equal(okState.status, 'succeeded')
     assert.equal(okState.targetVersion, '0.2.0')
 
-    // 2. 安装失败路径：必须兜底重新 enable agy-bot
+    // 2. 安装失败路径：必须兜底重新 enable agy-bot，且脱敏错误不被吞掉、退出码为 1
     writeFileSync(logPath, '', 'utf8')
     const failResultPath = join(dir, 'result-fail.json')
-    await execFileAsync(process.execPath, [
-      runnerPath,
-      '--agy-bin', fakeAgy,
-      '--plugin', 'agy-bot',
-      '--repo', 'https://github.com/hinson0/agy-bot',
-      '--result', failResultPath,
-      '--from', '0.1.0',
-      '--to', '0.2.0',
-      '--delay-ms', '0'
-    ], { env: { ...process.env, FAKE_FAIL_INSTALL: '1' } })
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        runnerPath,
+        '--agy-bin', fakeAgy,
+        '--plugin', 'agy-bot',
+        '--repo', 'https://github.com/hinson0/agy-bot',
+        '--result', failResultPath,
+        '--from', '0.1.0',
+        '--to', '0.2.0',
+        '--delay-ms', '0'
+      ], { env: { ...process.env, FAKE_FAIL_INSTALL: '1' } }),
+      err => err.code === 1
+    )
     const failCalls = readFileSync(logPath, 'utf8').trim().split('\n')
     assert.deepEqual(failCalls, [
       'plugin disable agy-bot',
@@ -329,3 +332,243 @@ process.exit(0);
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('状态机自愈：stale PID、超时恢复、升级后 running/failed 收敛、防 null>=0 误判与无效 spawn PID 拒写', async () => {
+  const dir = tempDir('agy-updater-heal-')
+  const store = new Store(dir)
+  const resultPath = join(dir, 'plugin-update-result.json')
+  try {
+    let nowMs = Date.parse('2026-12-30T12:00:00Z')
+    let alive = false
+    const makeUpdater = (version = '0.1.0', spawnPid = 12345) => createPluginUpdater({
+      store,
+      dataDir: dir,
+      pluginMeta: { name: 'agy-bot', version, repository: 'https://github.com/hinson0/agy-bot' },
+      isLocalSource: () => false,
+      getBusySummary: () => ({ busy: false, reasons: [], affectedBots: [], counts: { turns: 0, routines: 0, tidyUps: 0, deliveries: 0, queuedMessages: 0 } }),
+      ports: {
+        now: () => nowMs,
+        isPidAlive: () => alive,
+        fetch: async () => jsonResponse(200, fakeRelease({ tag: 'v0.2.0' })),
+        resolveAgyBin: () => '/fake/bin/agy',
+        spawnUpdater: () => ({ pid: spawnPid })
+      }
+    })
+
+    // 1. stale PID（进程已死）自动转 failed 并解锁再次 apply
+    writeFileSync(resultPath, JSON.stringify({
+      status: 'running', pid: 99999, startedAt: '2026-12-30T11:59:00Z',
+      fromVersion: '0.1.0', targetVersion: '0.2.0'
+    }))
+    let u = makeUpdater('0.1.0')
+    let snap = u.getSnapshot()
+    assert.equal(snap.applying, false)
+    assert.equal(snap.lastResult.status, 'failed')
+    assert.equal(JSON.parse(readFileSync(resultPath, 'utf8')).status, 'failed')
+
+    // 2. 超时（>10min）即便 PID 仍存活也自动转 failed
+    alive = true
+    writeFileSync(resultPath, JSON.stringify({
+      status: 'running', pid: 99999, startedAt: '2026-12-30T11:40:00Z',
+      fromVersion: '0.1.0', targetVersion: '0.2.0'
+    }))
+    snap = u.getSnapshot()
+    assert.equal(snap.applying, false)
+    assert.equal(snap.lastResult.status, 'failed')
+
+    // 3. 升级到 0.2.0 后，残留 running 与历史 failed 均收敛为 succeeded
+    writeFileSync(resultPath, JSON.stringify({
+      status: 'failed', pid: 99999, startedAt: '2026-12-30T11:59:00Z',
+      fromVersion: '0.1.0', targetVersion: '0.2.0', error: '旧失败'
+    }))
+    const upgraded = makeUpdater('0.2.0')
+    assert.equal(upgraded.getSnapshot().lastResult.status, 'succeeded')
+    assert.equal(upgraded.getSnapshot().lastResult.error, null)
+
+    // 4. 非法 targetVersion 不得触发 null >= 0 误判为 succeeded
+    writeFileSync(resultPath, JSON.stringify({
+      status: 'running', pid: 99999, startedAt: '2026-12-30T11:59:30Z',
+      fromVersion: '0.1.0', targetVersion: 'bad-ver'
+    }))
+    assert.equal(makeUpdater('0.1.0').getSnapshot().lastResult.status, 'running')
+
+    // 5. 结果文件损坏不崩溃 getSnapshot
+    writeFileSync(resultPath, '{broken json')
+    assert.equal(makeUpdater('0.1.0').getSnapshot().lastResult, null)
+
+    // 6. spawnUpdater 缺失有效 PID 抛 503 SPAWN_FAILED，绝不回退 process.pid 锁死
+    const badSpawn = makeUpdater('0.1.0', null)
+    await badSpawn.check({ manual: true })
+    assert.throws(
+      () => badSpawn.apply({}),
+      err => err.status === 503 && err.details?.code === 'SPAWN_FAILED'
+    )
+    assert.equal(badSpawn.getSnapshot().applying, false)
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('并发检查升级 manual 语义、外部 Release 净化、404 清缓存及偏好/apply 严格校验', async () => {
+  const dir = tempDir('agy-updater-edge-')
+  const store = new Store(dir)
+  try {
+    let releaseFetch
+    let responseQueue = []
+    const updater = createPluginUpdater({
+      store,
+      dataDir: dir,
+      pluginMeta: { name: 'agy-bot', version: '0.1.0', repository: 'git+https://github.com/hinson0/agy-bot.git' },
+      isLocalSource: () => false,
+      getBusySummary: () => ({ busy: false, reasons: [], affectedBots: [], counts: { turns: 0, routines: 0, tidyUps: 0, deliveries: 0, queuedMessages: 0 } }),
+      ports: {
+        resolveAgyBin: () => { throw new Error('未找到可执行的 agy') },
+        fetch: () => responseQueue.shift()()
+      }
+    })
+
+    // 1. 后台静默检查（403）在途时并发触发 manual: true，应升级为手动语义并暴露错误
+    responseQueue.push(() => new Promise(resolve => { releaseFetch = () => resolve(jsonResponse(403, { message: 'rate limit' })) }))
+    const bgPromise = updater.check({ manual: false })
+    const manualPromise = updater.check({ manual: true })
+    releaseFetch()
+    const [bgSnap, manualSnap] = await Promise.all([bgPromise, manualPromise])
+    assert.match(manualSnap.lastError || '', /限流|受限/)
+    assert.equal(bgSnap.lastError, manualSnap.lastError)
+
+    // 2. 外部 Release 净化：draft/prerelease 拒绝、非 https 置空、>32KB 截断
+    responseQueue.push(async () => jsonResponse(200, fakeRelease({ tag: 'v0.2.0', prerelease: true })))
+    let snap = await updater.check({ manual: true })
+    assert.equal(snap.latestRelease, null)
+    assert.match(snap.notice || '', /语义化正式版本/)
+
+    responseQueue.push(async () => jsonResponse(200, fakeRelease({
+      tag: 'v0.2.0',
+      url: 'javascript:alert(1)',
+      body: 'A'.repeat(40 * 1024)
+    })))
+    snap = await updater.check({ manual: true })
+    assert.equal(snap.latestRelease.url, '')
+    assert.ok(snap.latestRelease.body.length < 34 * 1024)
+    assert.match(snap.latestRelease.body, /已截断/)
+
+    // 3. 缺 agy CLI 时 apply 返回 503 CLI_UNAVAILABLE
+    assert.throws(
+      () => updater.apply({}),
+      err => err.status === 503 && err.details?.code === 'CLI_UNAVAILABLE'
+    )
+
+    // 4. 跳过后可传入 null 恢复提示，未知字段或空对象抛 400
+    updater.updatePreferences({ skippedVersion: '0.2.0' })
+    assert.equal(updater.getSnapshot().showHighlight, false)
+    updater.updatePreferences({ skippedVersion: null })
+    assert.equal(updater.getSnapshot().showHighlight, true)
+    assert.throws(() => updater.updatePreferences({}), err => err.status === 400)
+    assert.throws(() => updater.updatePreferences({ unknownKey: true }), err => err.status === 400)
+
+    // 5. 404 清空旧缓存，且无新版时 apply 抛 409 NO_UPDATE_AVAILABLE
+    responseQueue.push(async () => jsonResponse(404, { message: 'Not Found' }))
+    snap = await updater.check({ manual: true })
+    assert.equal(snap.latestRelease, null)
+    assert.throws(
+      () => updater.apply({}),
+      err => err.status === 409 && err.details?.code === 'NO_UPDATE_AVAILABLE'
+    )
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('update-runner 全故障分支：disable 失败中止、含密钥错误脱敏落盘、enable 恢复失败与环境剥离', async () => {
+  const dir = tempDir('agy-updater-runner-edge-')
+  try {
+    const logPath = join(dir, 'calls.log')
+    const envDumpPath = join(dir, 'env.json')
+    const fakeAgy = join(dir, 'agy')
+    writeFileSync(fakeAgy, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logPath)}, args.join(' ') + '\\n');
+fs.writeFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({
+  sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN ?? null,
+  pluginData: process.env.PLUGIN_DATA ?? null,
+  lsAddr: process.env.ANTIGRAVITY_LS_ADDRESS ?? null
+}));
+if (process.env.FAKE_FAIL === 'disable' && args[1] === 'disable') {
+  console.error('disable denied');
+  process.exit(1);
+}
+if (process.env.FAKE_FAIL === 'install+enable' && (args[1] === 'install' || args[1] === 'enable')) {
+  console.error(args[1] === 'install' ? 'failed with token=ghp_superSecret12345678' : 'enable locked');
+  process.exit(1);
+}
+if (process.env.FAKE_FAIL === 'final-enable' && args[1] === 'enable') {
+  console.error('enable failed after install');
+  process.exit(1);
+}
+process.exit(0);
+`, 'utf8')
+    chmodSync(fakeAgy, 0o755)
+
+    // 1. disable 失败：必须立即中止，不调用 install/enable，且剥离内部环境变量
+    const r1 = join(dir, 'r1.json')
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        runnerPath, '--agy-bin', fakeAgy, '--plugin', 'agy-bot',
+        '--repo', 'https://github.com/hinson0/agy-bot', '--result', r1,
+        '--from', '0.1.0', '--to', '0.2.0', '--delay-ms', '0'
+      ], {
+        env: {
+          ...process.env,
+          FAKE_FAIL: 'disable',
+          ANTIGRAVITY_SIDECAR_UI_TOKEN: 'secret-ui',
+          PLUGIN_DATA: '/tmp/x',
+          ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1234'
+        }
+      }),
+      err => err.code === 1
+    )
+    assert.deepEqual(readFileSync(logPath, 'utf8').trim().split('\n'), ['plugin disable agy-bot'])
+    assert.deepEqual(JSON.parse(readFileSync(envDumpPath, 'utf8')), { sidecarToken: null, pluginData: null, lsAddr: null })
+    assert.equal(JSON.parse(readFileSync(r1, 'utf8')).status, 'failed')
+
+    // 2. install 含密钥报错 + 兜底 enable 也失败：必须脱敏落盘（不被吞掉）且提示 agy plugin enable
+    writeFileSync(logPath, '', 'utf8')
+    const r2 = join(dir, 'r2.json')
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        runnerPath, '--agy-bin', fakeAgy, '--plugin', 'agy-bot',
+        '--repo', 'https://github.com/hinson0/agy-bot', '--result', r2,
+        '--from', '0.1.0', '--to', '0.2.0', '--delay-ms', '0'
+      ], { env: { ...process.env, FAKE_FAIL: 'install+enable' } }),
+      err => err.code === 1
+    )
+    const s2 = JSON.parse(readFileSync(r2, 'utf8'))
+    assert.equal(s2.status, 'failed')
+    assert.equal(s2.recovered, false)
+    assert.doesNotMatch(s2.error, /ghp_superSecret12345678/)
+    assert.match(s2.error, /\[REDACTED\]/)
+    assert.match(s2.error, /agy plugin enable agy-bot/)
+
+    // 3. install 成功但最终 enable 失败：recovered=false 且退出码 1
+    writeFileSync(logPath, '', 'utf8')
+    const r3 = join(dir, 'r3.json')
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        runnerPath, '--agy-bin', fakeAgy, '--plugin', 'agy-bot',
+        '--repo', 'https://github.com/hinson0/agy-bot', '--result', r3,
+        '--from', '0.1.0', '--to', '0.2.0', '--delay-ms', '0'
+      ], { env: { ...process.env, FAKE_FAIL: 'final-enable' } }),
+      err => err.code === 1
+    )
+    const s3 = JSON.parse(readFileSync(r3, 'utf8'))
+    assert.equal(s3.status, 'failed')
+    assert.equal(s3.recovered, false)
+    assert.match(s3.error, /agy plugin enable agy-bot/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+

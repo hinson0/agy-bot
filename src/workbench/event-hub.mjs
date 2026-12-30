@@ -1,13 +1,14 @@
 import { check, errorCode, redactSecrets } from '../store/files.mjs'
 
-const eventTypes = new Set(['status', 'activity', 'delta', 'message', 'receipt', 'routine',
-  'bot-state', 'queue', 'tidy-up', 'plugin-update', 'error', 'done'])
+const botEventTypes = new Set(['status', 'activity', 'delta', 'message', 'receipt', 'routine',
+  'bot-state', 'queue', 'tidy-up', 'error', 'done'])
+const globalEventTypes = new Set(['plugin-update'])
 
 /**
  * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
  * 完全与 HTTP/SSE 传输层解耦。
  */
-export function createEventHub({ store, engine, tidyStatus }) {
+export function createEventHub({ store, engine, tidyStatus, updateStatus }) {
   const listeners = new Map()
   const lastErrors = new Map()
 
@@ -53,7 +54,7 @@ export function createEventHub({ store, engine, tidyStatus }) {
 
   function emit(event) {
     check(event && typeof event === 'object', '事件对象无效')
-    check(eventTypes.has(event.type), '事件类型无效')
+    check(botEventTypes.has(event.type), '事件类型无效')
     check(typeof event.botId === 'string' && event.botId.trim(), '事件缺少分身标识')
     if (event.type === 'status') lastErrors.delete(event.botId)
     if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(String(event.error ?? '执行失败')))
@@ -77,6 +78,7 @@ export function createEventHub({ store, engine, tidyStatus }) {
       messages: store.messages(botId),
       queue: store.queue.list(botId),
       tidyUpStatus: tidyStatus(botId),
+      update: updateStatus?.(),
       botStates: store.listBots().map(botState),
       lastError: lastErrors.get(botId)
     }
@@ -115,7 +117,7 @@ export function createEventHub({ store, engine, tidyStatus }) {
 
   function broadcastGlobal(event) {
     check(event && typeof event === 'object', '事件对象无效')
-    check(eventTypes.has(event.type), '事件类型无效')
+    check(globalEventTypes.has(event.type), '事件类型无效')
     for (const subscribers of [...listeners.values()]) {
       dispatch(subscribers, event)
     }

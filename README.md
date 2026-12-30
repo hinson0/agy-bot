@@ -80,7 +80,7 @@ agy plugin install https://github.com/hinson0/agy-bot
 工作台左栏底部常驻当前插件版本号（左栏收起或窄屏时同步露出顶栏右侧入口）。默认在启动延迟后及每 6 小时静默检查 `hinson0/agy-bot` 的最新 GitHub Release，对比语义版本号并在发现新版时亮起提示，绝不增加分身未读数或写入聊天记录。
 
 - 后台检测遇到断网、仓库暂未发版或 GitHub 匿名限流时静默降级；在更新弹窗点击「重新检查」会展示可读提示。
-- 弹窗内可查看 Release 更新日志、切换「自动检查更新」总开关、跳过当前版本（出现更高版本时重新亮起）或复制安装命令。
+- 弹窗内可查看 Release 更新日志、切换「自动检查更新」总开关、跳过此版本（出现更高版本时重新亮起）；更新失败时附带错误说明与一键复制安装命令。
 - 点击「一键更新」前会检查全局忙态（对话中、巡检中、记忆整理中、传话投递中或待发队列非空）与本地源码安装态（插件目录含 `.git`），命中时先警示并要求二次确认。
 - 更新由脱离 Sidecar 生命周期的独立子进程依次执行禁用、从官方仓库重装与重新启用（安装失败时兜底重新启用并记录错误），重载完成后前端自动刷新到新版本。
 
@@ -88,7 +88,8 @@ agy plugin install https://github.com/hinson0/agy-bot
 
 | 位置或接口 | 读取与写入范围 |
 | --- | --- |
-| `${PLUGIN_DATA}` | 读写 `USER.md`、`bots/<id>/`、`memory.sqlite` 和 SQLite 日志。包括配置、记忆索引、整理快照、消息、巡检历史、提醒、待发队列和离线发件箱。未设置时使用 `~/.gemini/antigravity/plugin_data/agy-bot` |
+| `${PLUGIN_DATA}` | 读写 `USER.md`、`bots/<id>/`、`memory.sqlite`、SQLite 日志与 `plugin-update-result.json`。包括配置、记忆索引、整理快照、消息、巡检历史、提醒、待发队列、离线发件箱与插件更新状态。未设置时使用 `~/.gemini/antigravity/plugin_data/agy-bot` |
+| `api.github.com` | 默认开启每 6 小时只读查询 `hinson0/agy-bot` 最新 GitHub Release，可在更新弹窗内随时关闭自动检查 |
 | `${PLUGIN_ROOT}` | 同步本插件管理的 `rules/bot-*.md` 和 `agents/bot-*.md`，包含分身描述及人设摘要。默认安装目录为 `~/.gemini/config/plugins/agy-bot` |
 | `~/.gemini/antigravity/brain` | 补全时只读扫描最近 100 个候选会话的 `transcript.jsonl`，跳过内部会话及前 64 KiB 没有完整用户消息的日志。`AGY_BOT_BRAIN_DIRS` 可覆盖默认目录，多目录在 macOS/Linux 用冒号分隔，Windows 用分号。仅显式传话通过宿主接口唤醒普通会话 |
 | 本机 CLI 和工作目录 | 复用已有登录。当前分身的上下文、引用片段和消息会交给所选引擎处理。按需选择只读、工作区可写或完全访问。完全访问会放宽引擎限制 |

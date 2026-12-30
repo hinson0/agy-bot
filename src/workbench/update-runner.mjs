@@ -1,20 +1,33 @@
+/**
+ * 脱离 Sidecar 生命周期的独立插件更新进程：
+ * 负责串行执行 disable -> install -> enable，在安装失败时兜底重新启用旧版插件，
+ * 并将脱敏后的终态结果原子写入 plugin-update-result.json 供 Sidecar 重启后消费。
+ */
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { redactSecrets, saveJson } from '../store/files.mjs'
+import { parseArgs, promisify } from 'node:util'
+import { exists, redactSecrets, save } from '../store/files.mjs'
 
 const execFileAsync = promisify(execFile)
+const REPO_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
-function parseArgs(argv) {
-  const out = {}
-  for (let i = 0; i < argv.length; i++) {
-    const key = argv[i]
-    if (!key.startsWith('--')) continue
-    out[key.slice(2)] = argv[i + 1] ?? ''
-    i++
-  }
-  return out
+function readOptions(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    options: {
+      'agy-bin': { type: 'string' },
+      plugin: { type: 'string', default: 'agy-bot' },
+      repo: { type: 'string' },
+      result: { type: 'string' },
+      from: { type: 'string', default: '' },
+      to: { type: 'string', default: '' },
+      'delay-ms': { type: 'string', default: '250' }
+    }
+  })
+  return values
 }
 
+// 剥离 Sidecar 运行期内部变量，避免 agy plugin 子进程误继承宿主会话或插件数据上下文。
 function cleanEnv(env = process.env) {
   const childEnv = { ...env }
   for (const key of Object.keys(childEnv)) {
@@ -42,17 +55,26 @@ async function runStep(agyBin, args, env, timeoutMs = 180_000) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2))
-  const agyBin = opts['agy-bin']
-  const plugin = opts.plugin || 'agy-bot'
-  const repoUrl = opts.repo
-  const resultPath = opts.result
+  let opts
+  try {
+    opts = readOptions(process.argv.slice(2))
+  } catch (error) {
+    process.stderr.write('[Agy Bot] 更新进程参数无效: ' + summarizeError(error, 'invalid args') + '\n')
+    process.exitCode = 1
+    return
+  }
+
+  const agyBin = opts['agy-bin']?.trim()
+  const plugin = opts.plugin?.trim() || 'agy-bot'
+  const repoUrl = opts.repo?.trim()
+  const resultPath = opts.result?.trim()
   const fromVersion = opts.from || ''
   const targetVersion = opts.to || ''
   const delayMs = Math.max(0, Math.min(5000, Number(opts['delay-ms'] ?? 250) || 0))
   const installCommand = `agy plugin install ${repoUrl}`
 
-  if (!agyBin || !repoUrl || !resultPath) {
+  if (!agyBin || !repoUrl || !REPO_URL_RE.test(repoUrl) || !resultPath) {
+    process.stderr.write('[Agy Bot] 更新进程缺少必需参数或仓库地址无效\n')
     process.exitCode = 1
     return
   }
@@ -67,20 +89,28 @@ async function main() {
   }
 
   const writeState = patch => {
+    const payload = { ...base, ...patch }
+    if (typeof payload.error === 'string') payload.error = redactSecrets(payload.error)
     try {
-      saveJson(resultPath, { ...base, ...patch })
-    } catch { /* 独立更新进程写盘失败时不抛未捕获异常 */ }
+      save(resultPath, JSON.stringify(payload, null, 2) + '\n')
+    } catch (error) {
+      process.stderr.write('[Agy Bot] 写入更新结果失败: ' + summarizeError(error, 'write failed') + '\n')
+      process.exitCode = 1
+    }
   }
 
-  writeState({ status: 'running' })
+  // 独立直接运行时补写初始 running 态；由父进程拉起时避免与父进程抢写，仅在文件尚不存在时落盘。
+  try {
+    if (!exists(resultPath)) writeState({ status: 'running' })
+  } catch { /* 继续执行更新流程，终态由下方统一写入 */ }
+
+  // 预留短暂窗口让 Sidecar 完成 HTTP 202 响应发送，再由 disable 终止旧 Sidecar。
   if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
 
   const env = cleanEnv(process.env)
-  let disabled = false
 
   try {
     await runStep(agyBin, ['plugin', 'disable', plugin], env, 60_000)
-    disabled = true
   } catch (error) {
     writeState({
       status: 'failed',
@@ -88,6 +118,7 @@ async function main() {
       recovered: true,
       error: '禁用旧版插件失败：' + summarizeError(error, '无法执行 agy plugin disable')
     })
+    process.exitCode = 1
     return
   }
 
@@ -95,13 +126,12 @@ async function main() {
     await runStep(agyBin, ['plugin', 'install', repoUrl], env, 180_000)
   } catch (error) {
     let recovered = false
-    if (disabled) {
-      try {
-        await runStep(agyBin, ['plugin', 'enable', plugin], env, 60_000)
-        recovered = true
-      } catch {
-        recovered = false
-      }
+    let recoverDetail = ''
+    try {
+      await runStep(agyBin, ['plugin', 'enable', plugin], env, 60_000)
+      recovered = true
+    } catch (enableError) {
+      recoverDetail = summarizeError(enableError, '无法重新启用插件')
     }
     const detail = summarizeError(error, '无法拉取或安装新版本')
     writeState({
@@ -110,8 +140,9 @@ async function main() {
       recovered,
       error: recovered
         ? `安装失败（已自动恢复原插件）：${detail}`
-        : `安装失败且恢复启用失败，请手动执行重新安装：${detail}`
+        : `安装失败（${detail}），且恢复启用失败（${recoverDetail}），请手动执行 agy plugin enable ${plugin} 或重新安装`
     })
+    process.exitCode = 1
     return
   }
 
@@ -128,8 +159,9 @@ async function main() {
       status: 'failed',
       finishedAt: new Date().toISOString(),
       recovered: false,
-      error: '新版本已安装但重新启用失败，请手动执行 agy plugin enable ' + plugin + '：' + summarizeError(error, '启用失败')
+      error: `新版本已安装但重新启用失败，请手动执行 agy plugin enable ${plugin}：${summarizeError(error, '启用失败')}`
     })
+    process.exitCode = 1
   }
 }
 

@@ -240,3 +240,238 @@ test('前端页面包含左栏/顶栏更新入口与更新弹窗，遵守零 inn
   }
 })
 
+test('GET /api/update 实测、SSE 重连 status 帧附带 update 与真实工作台忙态 409 门禁', async () => {
+  let finishTurn
+  const blockingDriver = {
+    id: 'agy',
+    label: 'Antigravity',
+    async probe() { return { id: 'agy', label: 'Antigravity', available: true, loggedIn: true } },
+    async listModels() { return { models: ['default'], efforts: ['default'] } },
+    abortTurn() { finishTurn?.() },
+    async runTurn({ onEvent, signal }) {
+      onEvent?.({ activity: '正在执行长任务…' })
+      await new Promise(resolve => {
+        finishTurn = resolve
+        signal?.addEventListener('abort', resolve, { once: true })
+      })
+      return { reply: '完成', session: 'sess-1' }
+    }
+  }
+  const launched = []
+  const ctx = await startServer({
+    drivers: [blockingDriver],
+    spawnUpdater: payload => {
+      launched.push(payload)
+      return { pid: process.pid }
+    }
+  })
+  try {
+    const botId = ctx.boot.bots[0].id
+    // 先检出 v0.2.0
+    await fetch(`${ctx.base}/api/update/check`, { method: 'POST', headers: ctx.headers, body: '{}' })
+
+    // 显式调用 GET /api/update
+    const idleSnap = await fetch(`${ctx.base}/api/update`, { headers: { Cookie: ctx.cookie } }).then(r => r.json())
+    assert.equal(idleSnap.hasUpdate, true)
+    assert.equal(idleSnap.busy.busy, false)
+
+    // 启动真实对话回合 + 压入待发队列（构造真实忙态）
+    const p1 = await fetch(`${ctx.base}/api/bots/${botId}/messages`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({ content: '第一条任务', stream: true })
+    })
+    assert.equal(p1.status, 200)
+    const p2 = await fetch(`${ctx.base}/api/bots/${botId}/messages`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({ content: '排队第二条', stream: true })
+    })
+    assert.equal(p2.status, 200)
+
+    const busySnap = await fetch(`${ctx.base}/api/update`, { headers: { Cookie: ctx.cookie } }).then(r => r.json())
+    assert.equal(busySnap.busy.busy, true)
+    assert.equal(busySnap.busy.counts.turns, 1)
+    assert.equal(busySnap.busy.counts.queuedMessages, 1)
+    assert.deepEqual(busySnap.busy.affectedBots, ['巡检助手'])
+
+    // 未传 confirmBusy 时返回 409 CONFIRM_REQUIRED
+    const blocked = await fetch(`${ctx.base}/api/update/apply`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({ targetVersion: '0.2.0' })
+    })
+    assert.equal(blocked.status, 409)
+    const blockedJson = await blocked.json()
+    assert.equal(blockedJson.code, 'CONFIRM_REQUIRED')
+    assert.equal(blockedJson.requireBusyConfirm, true)
+    assert.equal(blockedJson.busy.counts.turns, 1)
+    assert.equal(blockedJson.busy.counts.queuedMessages, 1)
+
+    // SSE 初始 status 帧携带 update 快照
+    const ac = new AbortController()
+    const streamRes = await fetch(`${ctx.base}/api/bots/${botId}/stream`, {
+      headers: { Cookie: ctx.cookie },
+      signal: ac.signal
+    })
+    const reader = streamRes.body.getReader()
+    const firstChunk = new TextDecoder().decode((await reader.read()).value)
+    ac.abort()
+    assert.match(firstChunk, /event: status/)
+    assert.match(firstChunk, /"latestRelease":\{/)
+
+    // targetVersion 不匹配返回 409 VERSION_CHANGED
+    const mismatch = await fetch(`${ctx.base}/api/update/apply`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({ confirmBusy: true, targetVersion: '0.9.9' })
+    })
+    assert.equal(mismatch.status, 409)
+    assert.equal((await mismatch.json()).code, 'VERSION_CHANGED')
+
+    // 显式确认后返回 202
+    const applied = await fetch(`${ctx.base}/api/update/apply`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({ confirmBusy: true, targetVersion: '0.2.0' })
+    })
+    assert.equal(applied.status, 202)
+    assert.equal(launched.length, 1)
+  } finally {
+    finishTurn?.()
+    await ctx.close()
+  }
+})
+
+test('前端更新逻辑执行验证：失败回滚不误刷页面、检查异常复位按钮、Release Notes 防 XSS 并展示安装命令', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const source = readFileSync(new URL('../sidecars/panel/public/app.js', import.meta.url), 'utf8')
+  const mdStart = source.indexOf('function safeExternalUrl(')
+  const mdEnd = source.indexOf('function formatTime(')
+  const updStart = source.indexOf('// 插件版本检测与一键更新')
+  const updEnd = source.indexOf('// 启动')
+  assert.ok(mdStart > 0 && mdEnd > mdStart && updStart > 0 && updEnd > updStart)
+
+  const dom = new Map()
+  function makeNode(tag, text = '') {
+    const classes = new Set()
+    const listeners = new Map()
+    const node = {
+      tag,
+      textContent: text,
+      className: '',
+      hidden: false,
+      disabled: false,
+      checked: false,
+      open: true,
+      href: '',
+      title: '',
+      dataset: {},
+      children: [],
+      classList: {
+        add: c => classes.add(c),
+        toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)),
+        contains: c => classes.has(c)
+      },
+      setAttribute(k, v) { this[k] = v },
+      addEventListener(type, fn) { listeners.set(type, fn) },
+      async trigger(type, event = { target: node }) { const fn = listeners.get(type); if (fn) return fn(event) },
+      showModal() { this.open = true },
+      close() { this.open = false },
+      append(...items) { this.children.push(...items) },
+      replaceChildren(...items) { this.children = [...items]; if (!items.length) this.textContent = '' }
+    }
+    return node
+  }
+  for (const id of [
+    '#updateBtn', '#compactUpdateBtn', '#updateDialog', '#updateSummary', '#updateFeedback',
+    '#updateConfirmBox', '#updateWarnList', '#updateConfirmCheck', '#updateNotesWrap',
+    '#updateNotes', '#updateReleaseLink', '#updateAutoCheck', '#updateCheckBtn',
+    '#updateSkipBtn', '#updateCopyCmdBtn', '#updateApplyBtn'
+  ]) dom.set(id, makeNode('div'))
+
+  let reloads = 0
+  const notices = []
+  let pollFn = null
+  let apiResponder = async () => ({})
+  let requestResponder = async () => ({ ok: true, status: 200, async json() { return { version: '0.1.0' } } })
+
+  const sandbox = {
+    URL,
+    Date,
+    AbortController,
+    document: { createTextNode: text => makeNode('#text', text) },
+    window: { location: { reload() { reloads++ } } },
+    navigator: { clipboard: { async writeText() {} } },
+    $: sel => dom.get(sel),
+    el: (tag, attrs = {}, ...children) => {
+      const node = Object.assign(makeNode(tag, attrs?.text ?? ''), attrs)
+      node.append(...children)
+      return node
+    },
+    svgIcon: name => makeNode('svg', name),
+    notify: msg => notices.push(msg),
+    on: (node, ev, fn) => node.addEventListener(ev, async e => { try { await fn(e) } catch (err) { notices.push(err.message) } }),
+    api: (...args) => apiResponder(...args),
+    requestApi: (...args) => requestResponder(...args),
+    setTimeout: (fn, ms) => {
+      if (ms === 1500) { pollFn = fn; return 1 }
+      if (ms === 300) { fn(); return 2 }
+      return 3
+    },
+    clearTimeout: () => {},
+    updateState: null,
+    updateConfirmState: null,
+    updateReloadTimer: null
+  }
+
+  runInNewContext(source.slice(mdStart, mdEnd) + '\n' + source.slice(updStart, updEnd), sandbox)
+
+  // 1. 失败态渲染：展示安装命令、显露复制按钮，并对危险外链/Markdown 过滤 XSS
+  const failedSnap = {
+    currentVersion: '0.1.0',
+    repoUrl: 'https://github.com/hinson0/agy-bot',
+    installCommand: 'agy plugin install https://github.com/hinson0/agy-bot',
+    autoCheck: true,
+    hasUpdate: true,
+    showHighlight: true,
+    checking: false,
+    applying: false,
+    isLocalSource: false,
+    busy: { busy: false, reasons: [], affectedBots: [] },
+    latestRelease: { version: '0.2.0', url: 'javascript:alert(1)', body: '[危险](javascript:alert(1)) <script>x</script>' },
+    lastResult: { status: 'failed', error: '安装失败', installCommand: 'agy plugin install https://github.com/hinson0/agy-bot' }
+  }
+  sandbox.applyUpdateSnapshot(failedSnap)
+  const walk = n => [n, ...(n.children || []).flatMap(walk)]
+  assert.equal(dom.get('#updateCopyCmdBtn').hidden, false)
+  assert.ok(walk(dom.get('#updateFeedback')).some(n => n.textContent.includes('agy plugin install https://github.com/hinson0/agy-bot')))
+  assert.equal(dom.get('#updateReleaseLink').hidden, false)
+  assert.equal(dom.get('#updateReleaseLink').href, 'https://github.com/hinson0/agy-bot')
+  assert.equal(walk(dom.get('#updateNotes')).filter(n => n.tag === 'a').length, 0)
+
+  // 2. watchUpdateReload：断连后旧版恢复但 lastResult.status === 'failed'，绝不触发 reload()
+  sandbox.watchUpdateReload('0.1.0')
+  requestResponder = async () => { throw new Error('ECONNREFUSED') }
+  await pollFn() // sawDisconnect = true
+  requestResponder = async () => ({ ok: true, status: 200, async json() { return { version: '0.1.0' } } })
+  apiResponder = async () => failedSnap
+  await pollFn()
+  assert.equal(reloads, 0)
+  assert.ok(notices.some(n => n.includes('更新失败')))
+
+  // 3. watchUpdateReload：版本号变化时自动 reload()
+  sandbox.watchUpdateReload('0.1.0')
+  requestResponder = async () => ({ ok: true, status: 200, async json() { return { version: '0.2.0' } } })
+  await pollFn()
+  assert.equal(reloads, 1)
+
+  // 4. 点击「重新检查」抛错后 checking 复位为 false，按钮不卡死
+  apiResponder = async () => { throw new Error('后端暂不可用') }
+  await dom.get('#updateCheckBtn').trigger('click')
+  assert.equal(dom.get('#updateCheckBtn').disabled, false)
+  assert.equal(dom.get('#updateCheckBtn').textContent, '重新检查')
+})
+
+

@@ -74,6 +74,7 @@ export function createSseAdapter(workbench) {
         messages: snapshot.messages,
         queue: snapshot.queue,
         tidyUpStatus: snapshot.tidyUpStatus,
+        update: snapshot.update,
         botStates: snapshot.botStates,
         error: snapshot.lastError
       }, cleanup)

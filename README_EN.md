@@ -80,15 +80,16 @@ Save the routine and click 立即运行 (Run now). The first output wakes the bo
 The bottom of the left rail displays the current plugin version (and mirrors a compact trigger in the top bar when the rail is collapsed or in narrow views). By default, Agy Bot checks the latest GitHub Release of `hinson0/agy-bot` after startup and every 6 hours, highlighting the entry when a newer semantic version is available without touching bot unread counts or chat history.
 
 - Background checks fail silently when offline, rate-limited, or before any Release is published; clicking 重新检查 (Check now) in the dialog shows readable feedback.
-- The update dialog shows Release notes, an auto-check toggle, a skip-this-version action (which re-alerts when a newer release arrives), and a copy-command shortcut.
-- Before applying an update, the workbench checks for active tasks (running turns, routines, memory tidy-ups, in-flight relays, or non-empty queues) and local `.git` source installs, requiring explicit confirmation when either applies.
+- The update dialog shows Release notes, an auto-check toggle, and a skip-this-version action (which re-alerts when a newer release arrives); on failure it displays the error and a copy-command button.
+- Before applying an update, the workspace checks for active tasks (running turns, routines, memory tidy-ups, in-flight relays, or non-empty queues) and local `.git` source installs, requiring explicit confirmation when either applies.
 - A detached updater process outside the Sidecar lifecycle runs disable, reinstall from the official repository, and re-enable (falling back to re-enabling on install failure and recording the error), while the UI polls and reloads automatically once ready.
 
 ## Data and permissions
 
 | Location or interface | Access |
 | --- | --- |
-| `${PLUGIN_DATA}` | Reads and writes `USER.md`, `bots/<id>/`, `memory.sqlite` and SQLite journals. Stores settings, memory indexes, tidy-up snapshots, messages, run history, reminders, the message queue and the offline outbox. Falls back to `~/.gemini/antigravity/plugin_data/agy-bot`. |
+| `${PLUGIN_DATA}` | Reads and writes `USER.md`, `bots/<id>/`, `memory.sqlite`, SQLite journals, and `plugin-update-result.json`. Stores settings, memory indexes, tidy-up snapshots, messages, run history, reminders, the message queue, the offline outbox, and plugin update state. Falls back to `~/.gemini/antigravity/plugin_data/agy-bot`. |
+| `api.github.com` | Performs read-only checks against the latest `hinson0/agy-bot` GitHub Release every 6 hours by default; can be disabled at any time in the update dialog. |
 | `${PLUGIN_ROOT}` | Syncs managed `rules/bot-*.md` and `agents/bot-*.md` files with bot descriptions and persona summaries. The default installation directory is `~/.gemini/config/plugins/agy-bot`. |
 | `~/.gemini/antigravity/brain` | Mention suggestions read the 100 most recent candidate `transcript.jsonl` files, skipping internal chats and logs without a complete user message in the first 64 KiB. Use `AGY_BOT_BRAIN_DIRS` to override the directory list. Separate paths with a colon on macOS/Linux or a semicolon on Windows. Only an explicit relay uses the host API to wake a regular chat. |
 | Local CLIs and working directories | Reuses existing logins. The selected engine receives the bot context, referenced excerpts and messages. Choose read-only, workspace-write or full access. Full access relaxes engine restrictions. |
