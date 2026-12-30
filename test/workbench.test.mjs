@@ -32,6 +32,58 @@ function controlledDriver(id, handler) {
   }
 }
 
+test('后台对话与传话的助手回复逐条累计未读，重开保留，回执不计入', async t => {
+  const options = { ...makeSandbox(t), ports: { drivers: [controlledDriver('agy', async () => ({ text: '收到' }))] } }
+  const wb = createWorkbench(options)
+  t.after(() => wb.close())
+  wb.createBot({ id: 'sender', name: '发信人' })
+  await wb.postMessage('ci-bot', { content: '检查', stream: true })
+  assert.equal(wb.listMessages('ci-bot').at(-1).role, 'assistant')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+  const receipt = await wb.postMessage('sender', { content: '@bot:ci-bot', relayMessage: '再查一次' })
+  assert.equal(receipt.receipts[0].status, 'awakened')
+  assert.equal(wb.getBot('sender').unreadCount, 0)
+  assert.equal(wb.getBot('ci-bot').unreadCount, 2)
+  await wb.close()
+  const reopened = createWorkbench(options)
+  t.after(() => reopened.close())
+  assert.equal(reopened.getBot('ci-bot').unreadCount, 2)
+  reopened.deleteBot('ci-bot')
+  reopened.createBot({ id: 'ci-bot', name: '新分身' })
+  assert.equal(reopened.getBot('ci-bot').unreadCount, 0)
+})
+
+test('传话按回复完成时的查看者判断未读，最后一个订阅退出后才累计', async t => {
+  let reply
+  const wb = createWorkbench({
+    ...makeSandbox(t),
+    ports: { drivers: [controlledDriver('agy', () => reply.promise)] }
+  })
+  t.after(async () => {
+    reply?.resolve({ text: '结束' })
+    await wb.close()
+  })
+  function relay() {
+    reply = Promise.withResolvers()
+    return wb.sendToTarget({ targetType: 'bot', targetId: 'ci-bot', message: '检查', wait: true })
+  }
+
+  const first = relay()
+  const viewer = wb.subscribe('ci-bot', () => {})
+  assert.equal(viewer.snapshot.status, 'running')
+  const another = wb.subscribe('ci-bot', () => {})
+  viewer.unsubscribe()
+  reply.resolve({ text: '仍有人查看' })
+  assert.equal((await first).status, 'awakened')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 0)
+
+  const second = relay()
+  another.unsubscribe()
+  reply.resolve({ text: '已全部切走' })
+  assert.equal((await second).status, 'awakened')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+})
+
 test('同进程并发运行两个 Workbench 实例，驱动注册、活跃回合与中止完全隔离', async t => {
   const boxA = makeSandbox(t, 'agy-wb-a-')
   const boxB = makeSandbox(t, 'agy-wb-b-')
@@ -292,11 +344,11 @@ test('subscribe 同步返回准确重连快照（脱敏增量 + 活动文案 + �
   assert.equal(wb.subscribe('ci-bot', () => {}).snapshot.lastError, undefined)
 
   // markRead 通过订阅广播未读归零
-  const routineEvents = []
-  wb.subscribe('ci-bot', event => { if (event.type === 'routine') routineEvents.push(event) })
+  const states = []
+  wb.subscribe('ci-bot', event => { if (event.type === 'bot-state') states.push(event) })
   wb.markRead('ci-bot')
-  assert.equal(routineEvents.length, 1)
-  assert.equal(routineEvents[0].unreadCount, 0)
+  assert.equal(states.length, 1)
+  assert.equal(states[0].unreadCount, 0)
 })
 
 test('HostSessionPort 覆盖成功、未确认与离线入队全分支，WakePort 内存适配器与 sendToTarget(wait: true) 一致', async t => {
@@ -525,7 +577,7 @@ test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，�
   t.after(() => wb.close())
   wb.createBot({ id: 'review', name: '核验助手' })
 
-  // EventHub：跨分身 notifyRoutine 仅给目标分身附带 run，且单订阅方抛错不影响其余订阅者
+  // EventHub：跨分身巡检通知 仅给目标分身附带 run，且单订阅方抛错不影响其余订阅者
   const ciEvents = []
   const reviewEvents = []
   const receipts = []

@@ -66,7 +66,7 @@ export function createWorkbench({
       routineIo,
       onEvent: eventHub.emit,
       onUpdate: run => {
-        eventHub.notifyRoutine(run.botId, run)
+        eventHub.notifyState(store.getBot(run.botId), { run })
         onRoutineUpdate?.(run)
       }
     })
@@ -108,15 +108,18 @@ export function createWorkbench({
 
   if (initialize) performSyncHost()
 
-  function startPanelTurn(bot, prompt, options = {}) {
+  // 对话与传话在回复落盘时判断是否有人查看。巡检告警随巡检记录单独入账。
+  function startConversation({ bot, prompt, userMessage, additionalContext }) {
     assertOpen()
-    const run = engine.startTurn({
-      store, bot, prompt,
-      additionalContext: options.additionalContext ?? '',
-      userMessage: options.userMessage,
-      env,
+    return engine.startTurn({
+      store, bot, prompt, userMessage, additionalContext, env,
+      shouldMarkUnread: id => !eventHub.hasViewers(id),
       onEvent: eventHub.emit
     })
+  }
+
+  function startPanelTurn(bot, prompt, options = {}) {
+    const run = startConversation({ bot, prompt, ...options })
     run.completed.catch(error => {
       if (error?.name === 'AbortError') return
       console.warn(
@@ -128,13 +131,6 @@ export function createWorkbench({
       )
     })
     return { userMessage: run.userMessage, runId: run.runId, status: 'running' }
-  }
-
-  function startRelayTurn({ bot, prompt, userMessage }) {
-    assertOpen()
-    return engine.startTurn({
-      store, bot, prompt, userMessage, env, onEvent: eventHub.emit
-    })
   }
 
   function start() {
@@ -293,7 +289,7 @@ export function createWorkbench({
   function markRead(id) {
     assertOpen()
     const bot = store.markRead(id)
-    eventHub.notifyRoutine(id)
+    eventHub.notifyState(bot)
     return { bot }
   }
 
@@ -340,7 +336,7 @@ export function createWorkbench({
     return trackDelivery(req.sourceBotId ?? null, sendToTargetImpl({
       store,
       engine,
-      startTurn: startRelayTurn,
+      startTurn: startConversation,
       hostSession,
       env,
       signal: shutdownController.signal,

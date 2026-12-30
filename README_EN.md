@@ -15,9 +15,12 @@ You need **Node.js 24+** and a signed-in local `agy` CLI. To use Codex, install 
 ## First run
 
 1. Enable the plugin and open **Agy Bot** in the auxiliary pane or sidebar. Both views share the same data. On first launch, the plugin creates a read-only example bot named 巡检助手.
-2. Choose the engine, model, reasoning effort and permissions in the top bar. Save a default working directory in the bot settings or leave it blank to use the bot's own `workspace/`.
-3. Define responsibilities and limits under 人设 (Persona), save facts under 记忆 (Memory), and create and mount skills under 技能 (Skills). All bots share the global user profile.
-4. Press Enter to send or Shift + Enter for a new line. Use 停止 (Stop) to interrupt a turn. Changing the engine or working directory switches the external session.
+2. Click the engine name at the bottom left of the composer to choose the engine, model, reasoning effort and permissions. Switching engines resets the model and effort to their defaults and permissions to read-only.
+3. Open bot settings at the top right. Save a default working directory or leave it blank to use the bot's own `workspace/`. Wide views remember whether the panel was open. Narrow views put the bot switcher in the top bar and start with settings closed.
+4. Define responsibilities and limits under 人设 (Persona), save facts under 记忆 (Memory), and create and mount skills under 技能 (Skills). All bots share the global user profile.
+5. Press Enter to send or Shift + Enter for a new line. Use 停止 (Stop) to interrupt a turn. Changing the engine or working directory switches the external session.
+
+A pulse indicates a running bot. When a chat or relay reply finishes with no visible workspace viewing that bot, the bot list shows an unread count. Opening the conversation clears the count.
 
 | Action | Result |
 | --- | --- |
@@ -43,7 +46,7 @@ Save the routine and click 立即运行 (Run now). The first output wakes the bo
 - **Nonzero exit** triggers a turn only when the command exits normally with a nonzero code. Timeouts and missing commands count as failures. An empty command runs the engine directly.
 - Five-field Cron supports wildcards, steps, ranges and comma-separated lists. Sunday is 0 or 7. Prefix the expression with `CRON_TZ=UTC` to override the time zone field. Automatic triggers are at least 60 seconds apart. Overlapping runs of one routine are skipped and logged. The Sidecar must be running. Missed slots are not replayed.
 - **Pre-checks run as your local user, outside the engine sandbox.** Use trusted, lightweight, read-only commands. Quoted arguments are supported. There is no implicit shell or pipe expansion. The default timeout is 15 seconds, with a maximum of 60 seconds and a 1 MiB output limit.
-- Replies go to the bot's main thread. An unread dot signals new results. Regular chats show a workspace link and up to three reminders per turn. Remaining reminders stay pending for later turns. Click the unread count or select the bot again to mark it read.
+- Replies go to the bot's main thread. Both successful and failed routines raise an alert even while you are viewing the bot. Click the unread count or select the bot again to mark it read. Regular chats show a workspace link and up to three reminders per turn. Remaining reminders stay pending for later turns.
 - An optional webhook sends a one-way JSON POST with bot and routine IDs, names, status, a redacted summary and a timestamp. Use HTTP(S) without embedded credentials, preferably HTTPS. Delivery times out after 10 seconds and does not follow redirects. History records delivery failures separately from the routine result.
 - Webhooks reject loopback, link-local and common cloud metadata addresses such as `169.254.169.254` and `metadata.google.internal` by default. This check covers the host in the URL only. It does not inspect DNS results. Isolated tests can explicitly set `allowLoopbackWebhook: true` to allow `http://127.0.0.1` on ports 1024 and above. The workspace does not expose this option.
 

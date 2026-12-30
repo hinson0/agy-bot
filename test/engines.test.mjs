@@ -255,6 +255,42 @@ async function streamReader(response) {
   }
 }
 
+test('SSE 只广播其他分身的运行态与计数，重连补齐，标为已读后同步清零', { timeout: 10000 }, async t => {
+  const { env, store } = fixture(t)
+  store.createBot({ id: 'other', name: '另一个分身' })
+  const server = createPanelServer(env)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/'
+  const options = { headers: { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN }, signal: AbortSignal.timeout(8000) }
+  const stream = async id => streamReader(await fetch(base + id + '/stream', options))
+  async function post(path, body) {
+    const response = await fetch(base + 'ci-bot/' + path, { ...options, method: 'POST', body: JSON.stringify(body) })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const other = await stream('other')
+  const state = (status, unreadCount) => ({ botId: 'ci-bot', status, unreadCount })
+  const initial = await other('status')
+  assert.deepEqual(initial.botStates.find(row => row.botId === 'ci-bot'), state('idle', 0))
+  await post('messages', { content: '检查', stream: true })
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('running', 0) })
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('idle', 1) })
+  const current = await stream('ci-bot')
+  const snapshot = await current('status')
+  assert.deepEqual(snapshot.botStates.find(row => row.botId === 'ci-bot'), state('idle', 1))
+  assert.equal(snapshot.messages.at(-1).content, '你好')
+  assert.equal((await post('mark-read')).bot.unreadCount, 0)
+  for (const next of [other, current]) {
+    assert.deepEqual(await next('bot-state'), { type: 'bot-state', ...state('idle', 0) })
+  }
+  await post('messages', { content: '再查', stream: true })
+  assert.equal((await other('bot-state')).status, 'running')
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('idle', 0) })
+  assert.equal(store.getBot('ci-bot').unreadCount, 0)
+})
+
 test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾', { timeout: 12000 }, async t => {
   const { env, store, bot } = fixture(t)
   const server = createPanelServer(env)

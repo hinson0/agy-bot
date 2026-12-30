@@ -4,17 +4,17 @@ import { check, redactSecrets } from '../store/files.mjs'
  * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
  * 完全与 HTTP/SSE 传输层解耦。
  *
- * 事件类型：status | activity | delta | message | receipt | routine | error | done。
+ * 事件类型：status | activity | delta | message | receipt | routine | bot-state | error | done。
  */
 export function createEventHub({ store, engine }) {
   const listeners = new Map()
   const lastErrors = new Map()
 
-  function emit(event) {
-    check(event && typeof event === 'object', '事件对象无效')
-    if (event.type === 'status') lastErrors.delete(event.botId)
-    if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(String(event.error ?? '执行失败')))
-    const subscribers = listeners.get(event.botId)
+  function hasViewers(botId) {
+    return listeners.has(botId)
+  }
+
+  function dispatch(subscribers, event) {
     if (!subscribers?.size) return
     for (const entry of [...subscribers]) {
       try {
@@ -25,19 +25,26 @@ export function createEventHub({ store, engine }) {
     }
   }
 
-  // 巡检未读更新需跨分身广播以刷新工作台侧边栏徽标；run 详情仅发送给对应分身的订阅者。
-  function notifyRoutine(botId, run) {
-    if (!listeners.size) return
-    const { unreadCount } = store.getBot(botId)
+  function botState({ id, unreadCount }) {
+    return { botId: id, status: engine.currentTurn(id) ? 'running' : 'idle', unreadCount }
+  }
+
+  // 每条分身流同时接收通讯录摘要。只有当前分身的订阅者能收到对话和巡检详情。
+  function notifyState(bot, { skipViewers = false, run } = {}) {
+    const summary = { type: run ? 'routine' : 'bot-state', ...botState(bot) }
     for (const [id, subscribers] of [...listeners]) {
-      const event = { type: 'routine', botId, unreadCount, run: id === botId ? run : undefined }
-      for (const entry of [...subscribers]) {
-        try {
-          entry.listener(event)
-        } catch (error) {
-          console.warn('[Agy Bot] 巡检通知派发异常', id, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
-        }
-      }
+      if (skipViewers && id === bot.id) continue
+      dispatch(subscribers, run && id === bot.id ? { ...summary, run } : summary)
+    }
+  }
+
+  function emit(event) {
+    check(event && typeof event === 'object', '事件对象无效')
+    if (event.type === 'status') lastErrors.delete(event.botId)
+    if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(String(event.error ?? '执行失败')))
+    dispatch(listeners.get(event.botId), event)
+    if (listeners.size && (event.type === 'status' || event.type === 'done')) {
+      notifyState(store.getBot(event.botId), { skipViewers: true })
     }
   }
 
@@ -53,6 +60,7 @@ export function createEventHub({ store, engine }) {
       activity: run?.activity,
       startedAt: run?.startedAt,
       messages: store.messages(botId),
+      botStates: store.listBots().map(botState),
       lastError: lastErrors.get(botId)
     }
   }
@@ -93,5 +101,5 @@ export function createEventHub({ store, engine }) {
     lastErrors.clear()
   }
 
-  return Object.freeze({ emit, notifyRoutine, snapshot, subscribe, closeBot, close })
+  return Object.freeze({ emit, notifyState, hasViewers, snapshot, subscribe, closeBot, close })
 }

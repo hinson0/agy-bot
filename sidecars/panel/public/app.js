@@ -171,19 +171,41 @@ on($('#destroy'), 'click', async () => {
   notify('已删除')
 })
 
-function drawer(open) {
-  $('#drawer').classList.toggle('open', open)
-  $('#shade').hidden = !open
-  $('main').inert = open
-  if (open) $('#close').focus()
-  else $('#open').focus()
+const narrow = matchMedia('(width < 900px)')
+const panelKey = 'agy-bot:right-panel-open'
+let widePanelOpen = false
+try {
+  widePanelOpen = localStorage.getItem(panelKey) === 'true'
+} catch { /* 宿主禁止本地存储时，仍保留本次打开期间的选择。 */ }
+
+function renderPanel(open) {
+  $('#drawer').inert = !open
+  $('#open').setAttribute('aria-expanded', open)
+  const modal = narrow.matches && open
+  $('#shade').hidden = !modal
+  $('main').inert = modal
 }
-$('#open').onclick = () => drawer(true)
+function drawer(open) {
+  if (!narrow.matches) {
+    widePanelOpen = open
+    try {
+      localStorage.setItem(panelKey, String(open))
+    } catch { /* 受限的 Webview 只使用内存。 */ }
+  }
+  renderPanel(open)
+  if (open && narrow.matches) $('#close').focus()
+  if (!open) $('#open').focus()
+}
+function restorePanel() {
+  renderPanel(!narrow.matches && widePanelOpen)
+}
+restorePanel()
+narrow.addEventListener('change', restorePanel)
+$('#open').onclick = () => drawer($('#drawer').inert)
 $('#shade').onclick = $('#close').onclick = () => drawer(false)
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !$('dialog[open]') && !$('#shade').hidden) drawer(false)
 })
-matchMedia('(width < 900px)').onchange = () => drawer(false)
 
 for (const button of all('#tabs button')) {
   button.onclick = () => {
@@ -200,17 +222,17 @@ for (const button of all('.new')) {
     field(parent, '标识（可选，留空自动生成）', 'botId')
     const role = field(parent, '职责简介（可选，显示在列表副标题）', 'role')
     role.placeholder = '例如：每日汇总 AI 新闻 / 检查构建与测试结果'
-    const engineLabel = element('label', '执行引擎')
-    const select = element('select')
-    select.name = 'engine'
-    const list = engines?.length ? engines : [{ id: 'agy', label: 'Antigravity' }, { id: 'codex', label: 'Codex' }]
-    for (const item of list) select.add(new Option(item.label + ' (' + item.id + ')', item.id, false, item.id === 'agy'))
-    engineLabel.append(select)
-    parent.append(engineLabel)
+    const fields = element('fieldset')
+    fields.className = 'engine-fields'
+    const defaults = { engine: engines?.[0]?.id || 'agy', permissionMode: 'read-only' }
+    renderEngineFields(fields, defaults)
+    fields.onchange = ({ target }) => {
+      if (target.name === 'engine') renderEngineFields(fields, { ...defaults, engine: target.value })
+    }
+    parent.append(fields)
     const soul = field(parent, '人设与禁区（可选）', 'soul', '', 'textarea')
     soul.rows = 3
     soul.placeholder = '沟通风格、工作步骤和禁止执行的操作，也可稍后在右侧修改'
-    parent.append(element('small', '初始权限为只读，可在分身设置中更改。'))
   }, async ({ botId, ...data }) => {
     const created = await api('/bots', 'POST', { ...data, id: botId || undefined })
     await load(created.bot.id)
@@ -229,6 +251,7 @@ for (const button of all('.profile')) {
 function renderContacts() {
   $('#contacts').replaceChildren()
   $('#picker').replaceChildren()
+  let otherUnread = 0
   for (const item of state.bots) {
     const button = element('button')
     button.setAttribute('aria-current', item.id === bot?.id)
@@ -237,22 +260,33 @@ function renderContacts() {
     const info = element('span')
     info.append(element('b', item.name), element('small', item.role || item.engine))
     button.append(avatar, info)
-    if (item.unreadCount) {
-      const dot = element('span')
-      dot.className = 'dot'
-      dot.title = item.unreadCount + ' 条未读'
-      button.append(dot)
+    const busy = item.status === 'running'
+    if (busy) {
+      const pulse = element('span')
+      pulse.className = 'pulse'
+      pulse.setAttribute('role', 'img')
+      pulse.setAttribute('aria-label', '运行中')
+      button.append(pulse)
+    }
+    if (item.unreadCount > 0) {
+      const badge = element('span', item.unreadCount)
+      badge.className = 'badge'
+      badge.title = item.unreadCount + ' 条未读'
+      button.append(badge)
+      if (item !== bot) otherUnread += item.unreadCount
     }
     on(button, 'click', () => selectBot(item))
     $('#contacts').append(button)
-    $('#picker').add(new Option(item.name + (item.unreadCount ? ' · 未读' : ''), item.id, false, item.id === bot?.id))
+    const label = item.name + (busy ? ' · 运行中' : '') + (item.unreadCount ? ' · 未读 ' + item.unreadCount : '')
+    $('#picker').add(new Option(label, item.id, false, item.id === bot?.id))
   }
   if (!bot) $('#picker').add(new Option('Agy Bot'))
   $('#current').textContent = bot?.name || 'Agy Bot'
+  $('#activeTurn').hidden = bot?.status !== 'running'
   $('#unread').hidden = !bot?.unreadCount
   $('#unread').textContent = (bot?.unreadCount || 0) + ' 条未读'
-  $('#otherUnread').hidden = !state.bots.some(item => item !== bot && item.unreadCount)
-  renderRuntime()
+  $('#otherUnread').hidden = !otherUnread
+  $('#otherUnread').textContent = otherUnread
 }
 on($('#picker'), 'change', () => selectBot(state.bots.find(item => item.id === $('#picker').value)))
 
@@ -267,27 +301,91 @@ function controls() {
   $('#runtime').disabled = saving
 }
 
-function options(name, entries, value) {
-  const select = $('#runtime select[name=' + name + ']')
+const runtime = $('#runtime')
+const runtimeToggle = $('#runtimeToggle')
+
+function toggleRuntime(open) {
+  runtime.hidden = !open
+  runtimeToggle.setAttribute('aria-expanded', open)
+  if (open) {
+    closeTargets()
+    runtime.querySelector('summary').focus()
+  }
+}
+runtimeToggle.onclick = () => toggleRuntime(runtime.hidden)
+function dismissRuntime({ target }) {
+  if (!runtime.hidden && !runtime.contains(target) && !runtimeToggle.contains(target)) toggleRuntime(false)
+}
+document.addEventListener('pointerdown', dismissRuntime)
+document.addEventListener('focusin', dismissRuntime)
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !runtime.hidden && !$('dialog[open]')) {
+    toggleRuntime(false)
+    runtimeToggle.focus()
+  }
+})
+
+function options(select, entries, value) {
   const choices = new Map(entries)
   if (!choices.has(value)) choices.set(value, value)
-  select.replaceChildren()
-  for (const [id, label] of choices) select.add(new Option(label, id, false, id === value))
+  for (const [id, label] of choices) select.add(new Option(label, id, id === value, id === value))
   select.title = select.selectedOptions[0].text
 }
 
-function renderRuntime() {
-  $('#runtime').hidden = !bot
-  $('#diagnostic').textContent = ''
-  if (!bot) return
-  const driver = engines?.find(item => item.id === bot.engine)
-  options('engine', (engines || []).map(item => [item.id, item.label]), bot.engine)
-  options('model', [['default', '默认'], ...(driver?.models || []).map(id => [id, id]), ['', '手动输入…']], bot.model || 'default')
-  options('effort', [['default', '默认'], ...(driver?.efforts || []).map(id => [id, id])], bot.effort || 'default')
-  options('permissionMode', Object.entries(permissions), bot.permissionMode)
-  if (engineError || driver?.diagnostic || engines && !driver?.available) {
-    $('#diagnostic').textContent = engineError || driver?.diagnostic || '未检测到该引擎，请切换或检查安装。'
+function renderProviders(providers, catalog, selected) {
+  const summary = providers.querySelector('summary')
+  const filter = providers.querySelector('input')
+  const group = providers.querySelector('[role=radiogroup]')
+  summary.textContent = '执行引擎 · ' + selected.label
+  for (const item of catalog) {
+    const label = element('label')
+    const radio = element('input')
+    radio.type = 'radio'
+    radio.name = 'engine'
+    radio.value = item.id
+    radio.defaultChecked = item.id === selected.id
+    const text = element('span', item.label === item.id ? item.id : item.label + ' · ' + item.id)
+    const status = !engines && !engineError ? '探测中…' : item.available ? '可用' : '不可用'
+    text.append(element('small', [item.version || '版本未知', status, item.diagnostic].filter(Boolean).join(' · ')))
+    label.append(radio, text)
+    group.append(label)
   }
+  filter.hidden = catalog.length < 5
+  filter.oninput = () => {
+    const query = filter.value.trim().toLowerCase()
+    for (const label of group.children) label.hidden = !label.textContent.toLowerCase().includes(query)
+    providers.querySelector(':scope > small').hidden = Boolean(group.querySelector('label:not([hidden])'))
+  }
+  filter.onkeydown = event => {
+    if (event.key === 'Enter') event.preventDefault()
+  }
+}
+
+function renderEngineFields(fields, config) {
+  const focused = fields.contains(document.activeElement) && document.activeElement.name
+  fields.replaceChildren($('#engineFields').content.cloneNode(true))
+  const driver = engines?.find(item => item.id === config.engine)
+  const diagnostic = engineError || driver?.diagnostic || (engines && !driver?.available ? '未检测到该引擎，请检查安装。' : '')
+  const selected = driver || { id: config.engine, label: config.engine, diagnostic }
+  const catalog = driver ? engines : [...(engines || []), selected]
+  renderProviders(fields.querySelector('details'), catalog, selected)
+  fields.querySelector('[role=status]').textContent = diagnostic
+  const models = [['default', '默认'], ...(driver?.models || []).map(id => [id, id])]
+  if (fields === runtime) models.push(['', '手动输入…'])
+  options(fields.querySelector('[name=model]'), models, config.model || 'default')
+  options(fields.querySelector('[name=effort]'), [['default', '默认'], ...(driver?.efforts || []).map(id => [id, id])], config.effort || 'default')
+  options(fields.querySelector('[name=permissionMode]'), Object.entries(permissions), config.permissionMode)
+  if (focused) fields.querySelector(focused === 'engine' ? 'summary' : 'select[name=' + focused + ']')?.focus()
+  return diagnostic
+}
+
+function renderRuntime() {
+  if (!bot) return
+  $('#diagnostic').textContent = renderEngineFields(runtime, bot)
+  const label = [bot.engine, bot.model === 'default' ? '' : bot.model, permissions[bot.permissionMode]].filter(Boolean).join(' · ')
+  runtimeToggle.querySelector('span').textContent = label
+  runtimeToggle.title = '运行设置 · ' + label
+  runtimeToggle.setAttribute('aria-label', runtimeToggle.title)
   controls()
 }
 
@@ -297,23 +395,26 @@ async function patchRuntime(data) {
   controls()
   try {
     const updated = await botApi('', 'PATCH', data)
-    Object.assign(active, updated.bot)
+    applyConfig(active, updated.bot)
   } finally {
     saving = false
     renderContacts()
+    renderRuntime()
   }
 }
 
-on($('#runtime'), 'change', async ({ target }) => {
+on(runtime, 'change', async ({ target }) => {
   const { name, value } = target
+  if (!name) return
   if (name === 'model' && !value) {
+    toggleRuntime(false)
     renderRuntime()
     return edit('指定模型', parent => {
       field(parent, '本机引擎支持的模型 ID', 'model', '', 'text', true)
     }, patchRuntime)
   }
   const patch = { [name]: value }
-  if (name === 'engine') Object.assign(patch, { model: 'default', effort: 'default' })
+  if (name === 'engine') Object.assign(patch, { model: 'default', effort: 'default', permissionMode: 'read-only' })
   await patchRuntime(patch)
 })
 
@@ -573,7 +674,8 @@ function renderMessages(messages) {
 }
 
 function progress(text, failed = false) {
-  $('#progress').textContent = text
+  $('#progress').toggleAttribute('data-hint', text === undefined)
+  $('#progress').textContent = text ?? 'Enter 发送，Shift + Enter 换行'
   $('#progress').classList.toggle('failed', failed)
 }
 
@@ -613,10 +715,11 @@ async function readHostStream(path, signal, receive) {
 
 function connectStream() {
   source?.close()
+  source = undefined
   running = undefined
   connected = false
   controls()
-  if (!bot) return
+  if (!bot || document.hidden) return
   progress('正在连接…')
   const path = '/bots/' + bot.id + '/stream'
   const controller = new AbortController()
@@ -715,9 +818,8 @@ function connectStream() {
     let data
     try { data = JSON.parse(event.data) } catch { return }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return
-    if (event.type === 'routine') {
-      const item = state.bots.find(item => item.id === data.botId)
-      if (item) item.unreadCount = data.unreadCount
+    if (event.type === 'bot-state' || event.type === 'routine') {
+      updateBotState(data)
       if (data.run && data.botId === bot.id) showRun(data.run)
       renderContacts()
       return
@@ -729,8 +831,14 @@ function connectStream() {
         connectedAt ??= Date.now()
         connected = true
         running = data.runId
-        if (Array.isArray(data.messages)) renderMessages(data.messages)
-        else if (data.userMessage) appendMessage(data.userMessage)
+        bot.status = data.status
+        if (Array.isArray(data.messages)) {
+          renderMessages(data.messages)
+          data.botStates?.forEach(updateBotState)
+          // 快照到达时订阅已生效，连线前刚完成的回复也已展示。
+          if (bot.unreadCount > 0) botApi('/mark-read', 'POST').catch(error => notify(error.message))
+        } else if (data.userMessage) appendMessage(data.userMessage)
+        renderContacts()
         if (running) {
           const label = data.activity || (data.partial ? '正在生成回复…' : '思考中…')
           createDraft(data.partial || '', label, data.startedAt || Date.now())
@@ -738,7 +846,7 @@ function connectStream() {
         } else {
           clearDraft()
           if (data.error) progress(data.error, true)
-          else progress('Enter 发送，Shift + Enter 换行')
+          else progress()
         }
         break
       case 'activity': {
@@ -773,6 +881,8 @@ function connectStream() {
       case 'done':
         clearDraft()
         running = undefined
+        bot.status = 'idle'
+        renderContacts()
         if (data.status !== 'error') progress(data.status === 'aborted' ? '已停止' : '回复完成')
         break
     }
@@ -780,7 +890,17 @@ function connectStream() {
   }
   if (token || window.sidecar?.fetch) return openHostStream()
   events = new EventSource('/api' + path)
-  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'error', 'done']) events.addEventListener(type, receive)
+}
+
+function updateBotState({ botId, status, unreadCount }) {
+  const item = state.bots.find(item => item.id === botId)
+  if (item) Object.assign(item, { status, unreadCount })
+}
+
+// 较早发出的配置请求可能晚于未读广播返回，计数只跟随事件流。
+function applyConfig(item, { unreadCount, ...config }) {
+  Object.assign(item, config)
 }
 
 async function load(id) {
@@ -800,13 +920,15 @@ async function selectBot(item) {
   bot = item
   $('#settings').hidden = $('#composer').hidden = !bot
   $('#first').hidden = Boolean(bot)
+  toggleRuntime(false)
   $('#composer').reset()
   resetMentions()
+  const [detail, chat, notes, catalog, plans] = results
+  if (bot) Object.assign(bot, detail.bot)
   renderContacts()
+  renderRuntime()
   connectStream()
   if (!bot) return renderMessages([])
-  const [detail, chat, notes, catalog, plans] = results
-  Object.assign(bot, detail.bot)
   $('#soul textarea').value = detail.soul
   for (const input of $('#config').elements) if (input.name) input.value = bot[input.name]
   $('#query').value = ''
@@ -816,12 +938,6 @@ async function selectBot(item) {
   renderMessages(chat.messages)
   renderMemories(notes.memories)
   renderSkills(catalog)
-  if (bot.unreadCount) {
-    await api(base + '/mark-read', 'POST')
-    if (run !== generation || item !== bot) return
-    item.unreadCount = 0
-  }
-  renderContacts()
 }
 
 const composerInput = $('#composer textarea')
@@ -980,10 +1096,10 @@ submit('#composer', async ({ content }, form) => {
   try {
     result = await botApi('/messages', 'POST', { content, stream: true, mentions: selected })
   } finally {
-    if (active === bot && relay && !running) progress('Enter 发送，Shift + Enter 换行')
+    if (active === bot && relay && !running) progress()
   }
   if (active !== bot) return
-  if (form.elements.content.value === content) form.reset()
+  if (form.elements.content.value === content) form.elements.content.value = ''
   resetMentions()
   if (result.userMessage.content !== content) notify('已遮蔽敏感内容')
   form.elements.content.focus()
@@ -1027,7 +1143,7 @@ submit('#soul', async data => {
 submit('#config', async data => {
   const active = bot
   const updated = await botApi('', 'PATCH', data)
-  Object.assign(active, updated.bot)
+  applyConfig(active, updated.bot)
   renderContacts()
   if (active === bot) {
     $('#empty h1').textContent = bot.name
@@ -1040,7 +1156,7 @@ $('#deleteBot').onclick = () => {
   confirmDelete('删除「' + name + '」？',
     '对话、四件套和分身专属工作目录将一起删除。自选的外部目录和全局用户档案会保留。', async () => {
       await api('/bots/' + id, 'DELETE')
-      drawer(false)
+      if (narrow.matches) drawer(false)
       await load()
     })
 }
@@ -1101,7 +1217,7 @@ function renderSkills({ skills, mountedSkills }) {
       inputs.forEach(item => { item.disabled = true })
       try {
         const result = await botApi('/skills/mounted', 'PUT', { mountedSkills: selected })
-        Object.assign(active, result.bot)
+        applyConfig(active, result.bot)
       } catch (error) {
         input.checked = !input.checked
         throw error
@@ -1129,10 +1245,7 @@ const statuses = {
 const triggers = { stdout_changed: '输出变化', exit_nonzero: '非零退出' }
 
 on($('#unread'), 'click', async () => {
-  const active = bot
   await botApi('/mark-read', 'POST')
-  active.unreadCount = 0
-  renderContacts()
 })
 
 function checkSettings(plan) {
@@ -1266,10 +1379,17 @@ load().catch(error => notify(error.message))
 
 api('/engines').then(result => {
   engines = result.engines
-  renderRuntime()
 }).catch(error => {
   engineError = '引擎探测请求失败。' + error.message
+}).finally(() => {
   renderRuntime()
+  const fields = $('#editor[open] .engine-fields')
+  if (fields) renderEngineFields(fields, Object.fromEntries(new FormData(fields.form)))
 })
-window.addEventListener('pagehide', () => source?.close())
-window.addEventListener('pageshow', event => { if (event.persisted) connectStream() })
+// 隐藏的工作台不占用查看订阅，重新可见时用全量快照补齐离开期间的变化。
+document.addEventListener('visibilitychange', connectStream)
+window.addEventListener('pagehide', () => {
+  source?.close()
+  source = undefined
+})
+window.addEventListener('pageshow', event => { if (event.persisted && !source) connectStream() })

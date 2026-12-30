@@ -123,7 +123,10 @@ export class Store {
     check(bot?.id === id, '分身标识不匹配')
     const normalized = botConfig({}, bot)
     normalized.updatedAt = bot.updatedAt ?? normalized.createdAt
-    if (!Number.isSafeInteger(bot.unreadCount) || bot.unreadCount < 0) normalized.unreadCount = 0
+    // 旧版把计数写在 bot.json。首次变动前沿用原值，此后以数据库为准。
+    const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get('unread:' + id)
+    if (row) normalized.unreadCount = Number(row.value)
+    if (!Number.isSafeInteger(normalized.unreadCount) || normalized.unreadCount < 0) normalized.unreadCount = 0
     return normalized
   }
 
@@ -168,8 +171,17 @@ export class Store {
     return this.writeBot(bot)
   }
 
+  incrementUnread(bot) {
+    this.db.prepare(`
+      INSERT INTO meta(key,value) VALUES(?,?)
+      ON CONFLICT(key) DO UPDATE SET value=meta.value + 1
+    `).run('unread:' + bot.id, bot.unreadCount + 1)
+  }
+
   markRead(id) {
-    return this.writeBot({ ...this.getBot(id), unreadCount: 0, updatedAt: new Date().toISOString() })
+    const bot = this.getBot(id)
+    this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('unread:' + id, '0')
+    return { ...bot, unreadCount: 0 }
   }
 
   deleteBot(id) {
@@ -186,6 +198,7 @@ export class Store {
       }
       this.db.prepare("DELETE FROM outbox WHERE source_bot_id=? OR (target_type='bot' AND target_id=?)").run(id, id)
       this.db.prepare('DELETE FROM meta WHERE key=?').run('memory:' + id)
+      this.db.prepare('DELETE FROM meta WHERE key=?').run('unread:' + id)
       this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('engineSessionId:' + id + ':*')
       this.db.prepare('DELETE FROM meta WHERE key GLOB ?').run('routine:' + id + ':*')
       this.db.exec('COMMIT')
@@ -317,11 +330,12 @@ export class Store {
     return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value
   }
 
-  saveReply(id, content, { engine, cwd, engineSessionId }) {
-    this.getBot(id)
+  saveReply(id, content, { engine, cwd, engineSessionId, unread = false }) {
+    const bot = this.getBot(id)
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const message = appendMessage(this.db, id, content, 'assistant')
+      if (unread) this.incrementUnread(bot)
       if (engineSessionId) {
         const key = sessionKey(id, engine, cwd)
         this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)

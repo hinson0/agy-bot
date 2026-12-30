@@ -194,6 +194,20 @@ test('磁盘配置校验与未读归一化，拒绝错误的权限、技能和�
   assert.throws(() => store.schedules(bot.id), /数组/)
 })
 
+test('旧版未读数随首条新回复延续，修改资料或重开存储不会复活已读提醒', t => {
+  const { dataDir, store, botDir } = fixture(t)
+  const id = 'ci-bot'
+  writeFileSync(join(botDir, 'bot.json'), JSON.stringify({ ...store.getBot(id), unreadCount: 3 }))
+  store.saveReply(id, '新回复', { unread: true })
+  assert.equal(store.getBot(id).unreadCount, 4)
+  store.updateBot(id, { name: '改名', unreadCount: 99 })
+  assert.equal(store.getBot(id).unreadCount, 4)
+  store.markRead(id)
+  const reopened = new Store(dataDir)
+  t.after(() => reopened.close())
+  assert.equal(reopened.getBot(id).unreadCount, 0)
+})
+
 test('模拟提交失败时恢复分身目录、记忆和未读数，回滚错误不覆盖原始异常', t => {
   const { store, botDir } = fixture(t)
   const id = 'ci-bot'
@@ -210,6 +224,9 @@ test('模拟提交失败时恢复分身目录、记忆和未读数，回滚错�
   failed(() => store.deleteBot(id))
   assert.ok(existsSync(join(botDir, 'bot.json')))
   assert.equal(store.messages(id)[0].content, '仍可读取')
+  failed(() => store.saveReply(id, '不应留下回复或未读', { unread: true }))
+  assert.equal(store.messages(id).length, 1)
+  assert.equal(store.getBot(id).unreadCount, 0)
   failed(() => store.memoryDoc(id, '不应覆盖原文'))
   assert.equal(readFileSync(join(botDir, 'MEMORY.md'), 'utf8'), original)
   failed(() => recordRun(store, {

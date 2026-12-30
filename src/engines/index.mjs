@@ -151,7 +151,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
   // 同步占用分身并落盘，HTTP 可立即返回。调用方须消费或监听返回的 completed Promise。
   function startTurn({
     store, bot, prompt, cwd, permissionMode = bot.permissionMode,
-    additionalContext = '', userMessage: savedMessage,
+    additionalContext = '', userMessage: savedMessage, shouldMarkUnread,
     onDelta = () => {}, onEvent = () => {}, signal, env = process.env
   }) {
     signal?.throwIfAborted()
@@ -224,7 +224,9 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         const session = result?.engineSessionId
         const engineSessionId = typeof session === 'string' && /^[\w][\w.:-]{0,255}$/.test(session) &&
           session === redactSecrets(session) ? session : undefined
-        const message = store.saveReply(bot.id, rawText, { engine: driver.id, cwd, engineSessionId })
+        const message = store.saveReply(bot.id, rawText, {
+          engine: driver.id, cwd, engineSessionId, unread: shouldMarkUnread?.(bot.id)
+        })
         event('message', { message })
         return { runId, userMessage, message, engineSessionId, text: message.content }
       } catch (error) {

@@ -58,6 +58,7 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
     const body = await page.text()
     if (path === '/' || path === '/sidebar') {
       for (const file of ['/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
+      assert.ok(!body.includes('innerHTML'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
     }
     if (path === '/app.js') {
@@ -73,6 +74,53 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
     }
   }
   await session(request, '/sidebar?token=' + auth['X-Sidecar-Token'])
+})
+
+test('输入框底部可打开运行设置，执行引擎可筛选并联动模型、思考与目录权限', async t => {
+  const { request } = await fixture(t)
+  const html = await (await request('/sidebar')).text()
+  const composer = html.match(/<form id="composer"[^>]*>([\s\S]*?)<\/form>/)?.[1]
+  assert.match(composer, /<textarea[\s\S]*aria-controls="runtime"/)
+  assert.ok(/<input type="search"[^>]*aria-label="筛选执行引擎"/.test(html))
+  assert.ok(/role="radiogroup" aria-label="执行引擎"/.test(html))
+  for (const name of ['model', 'effort', 'permissionMode']) assert.ok(html.includes('name="' + name + '"'))
+  const script = await (await request('/app.js')).text()
+  for (const field of ['version', 'available', 'diagnostic', 'efforts', 'models']) {
+    assert.ok(script.includes('.' + field), field)
+  }
+})
+
+test('通讯录和顶栏仅在运行中或有未读时提示，接收跨分身状态与重连快照', async t => {
+  const { request } = await fixture(t)
+  const html = await (await request('/')).text()
+  assert.ok(/aria-label="运行中"[^>]*hidden/.test(html))
+  assert.ok(/title="标为已读"[^>]*hidden/.test(html))
+  const script = await (await request('/app.js')).text()
+  assert.match(script, /['"]bot-state['"]/)
+  assert.match(script, /\.botStates\b/)
+  assert.match(script, /visibilitychange/)
+  assert.match(script, /\.status === 'running'/)
+  assert.match(script, /\.unreadCount > 0/)
+  assert.match(script, /\/mark-read/)
+  const styles = await (await request('/app.css')).text()
+  assert.ok(!/\b(?:idle|online)[-_]?(?:dot|indicator)|(?:background|color):\s*(?:green|lime)\b/i.test(html + script + styles))
+})
+
+test('两入口首屏右栏收起，宽屏保存开关，窄分屏使用切换器与抽屉', async t => {
+  const { request } = await fixture(t)
+  for (const path of ['/', '/sidebar']) {
+    const html = await (await request(path)).text()
+    assert.ok(/<button[^>]*aria-controls="drawer"[^>]*aria-expanded="false"/.test(html))
+    assert.ok(/<aside[^>]*\binert\b/.test(html))
+    assert.ok(/<select[^>]*aria-label="切换分身"/.test(html))
+  }
+  const script = await (await request('/app.js')).text()
+  assert.match(script, /agy-bot:right-panel-open/)
+  assert.match(script, /localStorage\.getItem/)
+  assert.match(script, /localStorage\.setItem/)
+  const styles = await (await request('/app.css')).text()
+  assert.match(styles, /@media \(width < 900px\)/)
+  assert.match(styles, /color-mix\(in srgb, var\(--text\) (?:7[2-9]|8[0-2])%, var\(--bg\)\)/)
 })
 
 test('拒绝无凭证、伪造、跨站、错误端口和过期会话，允许两种合法凭证', async t => {
