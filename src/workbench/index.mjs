@@ -12,6 +12,7 @@ import {
 } from '../sessions/index.mjs'
 import { createQueueCoordinator } from './queue.mjs'
 import { listBotFiles, maxFileBytes, openBotFile, validateText } from '../store/bot-files.mjs'
+import { createTidyUp } from './tidy-up.mjs'
 import { createEventHub } from './event-hub.mjs'
 
 function cloneSyncStatus(status) {
@@ -44,7 +45,8 @@ export function createWorkbench({
 
   const resolvedDataDir = dataDir ?? getDataDir(env)
   const resolvedSyncRoot = syncRoot ?? getSyncRoot(env)
-  const store = new Store(resolvedDataDir, { initialize, allowLoopbackWebhook })
+  const now = ports.routineIo?.now ?? schedulerOptions.nowFn
+  const store = new Store(resolvedDataDir, { initialize, allowLoopbackWebhook, now })
 
   let engine
   let eventHub
@@ -52,11 +54,11 @@ export function createWorkbench({
   let hostSession
   try {
     engine = createEngineRuntime({ drivers: ports.drivers ?? [] })
-    eventHub = createEventHub({ store, engine })
+    eventHub = createEventHub({ store, engine, tidyStatus: id => tidy.status(id) })
     hostSession = ports.hostSession === undefined ? createAgentApiHostSessionPort() : ports.hostSession
     check(typeof hostSession?.deliver === 'function', 'HostSessionPort 缺少 deliver 方法')
     const routineIo = {
-      now: ports.routineIo?.now ?? schedulerOptions.nowFn,
+      now,
       execFile: ports.routineIo?.execFile ?? schedulerOptions.execFileFn,
       fetch: ports.routineIo?.fetch ?? schedulerOptions.fetchFn
     }
@@ -66,6 +68,8 @@ export function createWorkbench({
       engine,
       env,
       routineIo,
+      tidying: id => tidy.busy(id),
+      onIdleTick: (bot, date) => tidy.tick(bot, date),
       onEvent: eventHub.emit,
       onIdle: id => coordinator.resume(id),
       onUpdate: run => {
@@ -145,7 +149,7 @@ export function createWorkbench({
     scheduler.start()
   }
 
-  // 严格按序排空并保持幂等：置 closing(503) → 停巡检并等前置检查/Webhook → 中止并等待全部回合
+  // 严格按序排空并保持幂等：置 closing(503) → 停巡检并等待在途巡检与记忆整理 → 中止并等待全部回合
   // → 等待在途跨会话投递收尾 → 关闭所有事件订阅 → 关闭 SQLite；单步失败不阻断后续清理。
   function close() {
     if (closePromise) return closePromise
@@ -162,6 +166,7 @@ export function createWorkbench({
         }
       }
       await runStep(() => scheduler.stop())
+      await runStep(() => tidy.drain())
       await runStep(() => engine.abortAll())
       await runStep(() => Promise.allSettled([...inflightDeliveries.keys()]))
       await runStep(() => eventHub.close())
@@ -223,7 +228,7 @@ export function createWorkbench({
   function getBotDetail(id) {
     assertOpen()
     const bot = store.getBot(id)
-    return { bot, soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
+    return { bot, tidyUpStatus: tidy.status(id), soul: store.soul(id), memoryDoc: store.memoryDoc(id) }
   }
 
   function createBot(input) {
@@ -242,6 +247,7 @@ export function createWorkbench({
   function deleteBot(id) {
     assertOpen()
     store.getBot(id)
+    check(!tidy.busy(id), '记忆整理中，请稍后再删除分身', 409)
     check(!scheduler.busy(id), '巡检正在运行，请稍后再删除分身', 409)
     check(!engine.currentTurn(id), '请先停止当前回合再删除分身', 409)
     check(!hasInflightDelivery(id), '跨会话传话正在投递，请稍后再删除分身', 409)
@@ -357,12 +363,19 @@ export function createWorkbench({
     return { ...readFile(id, root, path), ...effects }
   }
 
+  const tidy = createTidyUp({
+    store, engine, env, eventHub, assertOpen, now: scheduler.now,
+    occupied: id => engine.currentTurn(id) || scheduler.busy(id) || hasInflightDelivery(id) || store.queue.first(id),
+    onIdle: id => coordinator.resume(id)
+  })
+
   const coordinator = createQueueCoordinator({
     store, eventHub, assertOpen, deliver,
-    busy: id => Boolean(engine.currentTurn(id)) || scheduler.busy(id)
+    busy: id => Boolean(engine.currentTurn(id)) || scheduler.busy(id) || tidy.busy(id)
   })
 
   function deliver(bot, body, acceptMessage, steer = false) {
+    check(!tidy.busy(bot.id), '记忆整理中，请稍后再加塞', 409)
     function startTurn(bot, prompt, options) {
       const resume = () => startPanelTurn(bot, prompt, { ...options, acceptMessage })
       const run = steer && engine.currentTurn(bot.id)
@@ -411,6 +424,7 @@ export function createWorkbench({
     return trackDelivery(req.sourceBotId ?? null, sendToTargetImpl({
       store,
       engine,
+      tidying: tidy.busy,
       startTurn: startConversation,
       hostSession,
       env,
@@ -470,6 +484,9 @@ export function createWorkbench({
     listBots,
     getBot,
     getBotDetail,
+    runTidyUp: tidy.run,
+    getTidyUpRun: tidy.detail,
+    undoTidyUp: tidy.undo,
     createBot,
     updateBot,
     deleteBot,

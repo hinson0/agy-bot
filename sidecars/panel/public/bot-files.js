@@ -10,6 +10,7 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
   let session
   let treeVersion = 0
   let openVersion = 0
+  let memoryVersion = 0
   let tabNumber = 0
 
   function node(tag, text) {
@@ -49,6 +50,7 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
 
   async function refresh() {
     const version = ++treeVersion
+    const expanded = new Set([...tree.querySelectorAll('details[open][data-folder]')].map(folder => folder.dataset.folder))
     tree.replaceChildren(node('small', '正在读取目录…'))
     if (!session) return
     try {
@@ -58,7 +60,7 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
       for (const listing of roots) {
         const folder = node('details')
         folder.open = true
-        folder.append(node('summary', labels[listing.root]), directory(listing))
+        folder.append(node('summary', labels[listing.root]), directory(listing, expanded))
         tree.append(folder)
       }
       if (workspaceError) tree.append(node('small', workspaceError))
@@ -67,12 +69,14 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
     }
   }
 
-  function directory({ root, children, truncated }) {
+  function directory({ root, children, truncated }, expanded) {
     const group = node('div')
     for (const { name, path, type } of children) {
       const query = new URLSearchParams({ root, path })
       if (type === 'directory') {
         const folder = node('details')
+        folder.dataset.folder = query.toString()
+        folder.open = expanded.has(folder.dataset.folder)
         folder.append(node('summary', name))
         folder.ontoggle = async () => {
           if (!folder.open || folder.children.length > 1 || !folder.isConnected) return
@@ -80,7 +84,7 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
           folder.append(hint)
           try {
             const listing = await api(session.base + '/files?' + query)
-            if (folder.isConnected) hint.replaceWith(directory(listing))
+            if (folder.isConnected) hint.replaceWith(directory(listing, expanded))
           } catch (error) {
             hint.textContent = error.message
           }
@@ -153,6 +157,31 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
     file.crlf = data.content.includes('\r\n')
     if (file.input.value !== data.content.replace(/\r\n?/g, '\n')) file.input.value = data.content
     file.original = file.input.value
+  }
+
+  function refreshMemory() {
+    if (!session) return
+    const version = ++memoryVersion
+    if (!$('filesPanel').hidden) refresh()
+    for (const file of session.files.values()) {
+      if (file.root !== 'home' || !['MEMORY.md', 'memory/archive.md'].includes(file.path)) continue
+      if (file.dirty || file.saving) continue
+      const revision = file.revision
+      const current = () => version === memoryVersion && session?.files.get(file.key) === file &&
+        file.revision === revision && !file.dirty && !file.saving
+      api(file.url).then(data => {
+        if (!current()) return
+        loadText(file, data)
+        update(file)
+      }).catch(error => {
+        if (!current()) return
+        if (error.status === 404 && file.path === 'memory/archive.md') {
+          session.files.delete(file.key)
+          file.tab.remove()
+          if (file === session.active) show(null)
+        } else notify(error.message)
+      })
+    }
   }
 
   async function openFile(key, name) {
@@ -257,5 +286,5 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
       }
     }
   })
-  return { setBot, forget: id => sessions.delete(id) }
+  return { setBot, refreshMemory, forget: id => sessions.delete(id) }
 }

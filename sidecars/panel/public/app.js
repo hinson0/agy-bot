@@ -652,6 +652,7 @@ function renderMarkdown(container, raw) {
 
 function appendMessage(message) {
   $('#empty').hidden = true
+  if (message.tidyUpRunId) return renderTidyReceipt(message)
   const item = element('article')
   item.className = message.role
   if (message.role === 'assistant') {
@@ -667,6 +668,67 @@ function appendMessage(message) {
   $('#messages').append(item)
   $('#history').scrollTop = $('#history').scrollHeight
   return item
+}
+
+function renderTidyReceipt(message) {
+  const active = bot
+  const path = '/tidy-up/runs/' + encodeURIComponent(message.tidyUpRunId)
+  const id = 'tidy-' + message.id
+  const previous = document.getElementById(id)
+  const row = element('details')
+  row.className = 'tidy-receipt'
+  row.id = id
+  const summary = element('summary', message.content)
+  summary.append(element('span', message.undone ? '查看' : '查看 / 撤销'))
+  const panel = element('section')
+  row.append(summary, panel)
+  on(row, 'toggle', async () => {
+    if (!row.open || panel.childElementCount || bot !== active) return
+    panel.textContent = '正在读取…'
+    let run
+    try {
+      run = (await botApi(path)).run
+    } catch (error) {
+      panel.textContent = error.message
+      return
+    }
+    if (!row.isConnected || bot !== active) return
+    const { added, merged, archived } = run.summary
+    panel.replaceChildren(element('small', `新增 ${added.length} 条 · 合并 ${merged} 条 · 归档 ${archived} 条`))
+    if (added.length) {
+      const list = element('ul')
+      for (const fact of added) list.append(element('li', fact))
+      panel.append(list)
+    }
+    if (run.undone) {
+      panel.append(element('br'), element('small', '已撤销，记忆与归档已还原'))
+      return
+    }
+    const undo = element('button', '撤销本次整理')
+    const hint = element('small')
+    hint.setAttribute('role', 'alert')
+    panel.append(element('br'), undo, hint)
+    if (row.open && row.offsetHeight < $('#history').clientHeight) row.scrollIntoView({ block: 'nearest' })
+    on(undo, 'click', async () => {
+      if (bot !== active) return
+      undo.disabled = true
+      try {
+        const result = await botApi(path + '/undo', 'POST')
+        if (bot === active && row.isConnected) renderTidyReceipt(result.message)
+      } catch (error) {
+        hint.textContent = error.message
+        undo.disabled = false
+      }
+    })
+  })
+  if (previous) previous.replaceWith(row)
+  else {
+    const history = $('#history')
+    const nearBottom = history.scrollHeight - history.clientHeight - history.scrollTop < 48
+    $('#messages').append(row)
+    if (nearBottom) history.scrollTop = history.scrollHeight
+  }
+  return row
 }
 
 function renderMessages(messages) {
@@ -833,6 +895,15 @@ function connectStream() {
       if (data.error) notify(data.error)
       return
     }
+    if (event.type === 'tidy-up') {
+      renderTidyStatus(data.tidyUpStatus, data.error)
+      if (data.message) {
+        appendMessage(data.message)
+        files.refreshMemory()
+        refreshNotes().catch(error => notify(error.message))
+      }
+      return
+    }
     if (event.type === 'receipt') {
       if (data.message) appendMessage(data.message)
       if (draft) $('#messages').append(draft)
@@ -848,6 +919,9 @@ function connectStream() {
         if (Array.isArray(data.messages)) {
           renderMessages(data.messages)
           renderQueue(data.queue)
+          if (bot.tidyCursor !== data.tidyUpStatus.lastMessageCursor) refreshNotes().catch(error => notify(error.message))
+          renderTidyStatus(data.tidyUpStatus)
+          files.refreshMemory()
           data.botStates?.forEach(updateBotState)
           // 快照到达时订阅已生效，连线前刚完成的回复也已展示。
           if (bot.unreadCount > 0) botApi('/mark-read', 'POST').catch(error => notify(error.message))
@@ -904,7 +978,7 @@ function connectStream() {
   }
   if (token || window.sidecar?.fetch) return openHostStream()
   events = new EventSource('/api' + path)
-  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'tidy-up', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 function updateBotState({ botId, status, unreadCount }) {
@@ -945,6 +1019,8 @@ async function selectBot(item) {
   renderRuntime()
   connectStream()
   if (!bot) return renderMessages([])
+  renderTidyConfig()
+  renderTidyStatus(detail.tidyUpStatus)
   $('#soul textarea').value = detail.soul
   for (const input of $('#config').elements) if (input.name) input.value = bot[input.name]
   $('#query').value = ''
@@ -1256,6 +1332,47 @@ $('#deleteBot').onclick = () => {
     })
 }
 
+function renderTidyConfig() {
+  const { on, every, at } = bot.tidyUp
+  $('#tidyOn').checked = on
+  $('#tidyEvery').value = every
+  $('#tidyAt').value = at
+  $('#tidyEvery').disabled = $('#tidyAt').disabled = !on
+}
+
+function renderTidyStatus({ running, lastRunAt, lastMessageCursor }, error) {
+  bot.tidyCursor = lastMessageCursor
+  const time = lastRunAt && new Date(lastRunAt).toLocaleString('zh-CN', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  })
+  const last = time ? '上次整理 ' + time : '尚未整理'
+  $('#tidyStatus').textContent = [error || (running && '整理中…'), last].filter(Boolean).join('\n')
+  $('#tidyNow').disabled = running
+}
+
+on($('#tidyUp'), 'change', async () => {
+  const active = bot
+  const tidyUp = { on: $('#tidyOn').checked, every: $('#tidyEvery').value, at: $('#tidyAt').value }
+  if (!$('#tidyAt').reportValidity()) return renderTidyConfig()
+  $('#tidyUp').disabled = true
+  try {
+    const updated = await botApi('', 'PATCH', { tidyUp })
+    active.tidyUp = updated.bot.tidyUp
+    if (bot === active) notify('已保存整理设置')
+  } finally {
+    $('#tidyUp').disabled = false
+    if (bot === active) renderTidyConfig()
+  }
+})
+
+on($('#tidyNow'), 'click', async () => {
+  const active = bot
+  const result = await botApi('/tidy-up/run', 'POST')
+  if (active !== bot) return
+  if (result.reason) notify(result.reason)
+  else if (result.message && !document.getElementById('tidy-' + result.message.id)) appendMessage(result.message)
+})
+
 function renderMemories(notes) {
   const list = $('#results')
   list.replaceChildren()
@@ -1479,6 +1596,7 @@ const files = createFileWorkspace({
     const active = bot
     if (result.bot) {
       applyConfig(active, result.bot)
+      renderTidyConfig()
       for (const input of $('#config').elements) if (input.name) input.value = active[input.name]
       $('#empty h1').textContent = active.name
       $('#empty p').textContent = active.role

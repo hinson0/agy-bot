@@ -4,9 +4,9 @@ import { check, redactSecrets } from '../store/files.mjs'
  * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
  * 完全与 HTTP/SSE 传输层解耦。
  *
- * 事件类型：status | activity | delta | message | receipt | routine | bot-state | queue | error | done。
+ * 事件类型：status | activity | delta | message | receipt | routine | bot-state | queue | tidy-up | error | done。
  */
-export function createEventHub({ store, engine }) {
+export function createEventHub({ store, engine, tidyStatus }) {
   const listeners = new Map()
   const lastErrors = new Map()
 
@@ -61,6 +61,7 @@ export function createEventHub({ store, engine }) {
       startedAt: run?.startedAt,
       messages: store.messages(botId),
       queue: store.queue.list(botId),
+      tidyUpStatus: tidyStatus(botId),
       botStates: store.listBots().map(botState),
       lastError: lastErrors.get(botId)
     }

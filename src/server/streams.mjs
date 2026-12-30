@@ -73,6 +73,7 @@ export function createSseAdapter(workbench) {
         startedAt: snapshot.startedAt,
         messages: snapshot.messages,
         queue: snapshot.queue,
+        tidyUpStatus: snapshot.tidyUpStatus,
         botStates: snapshot.botStates,
         error: snapshot.lastError
       }, cleanup)

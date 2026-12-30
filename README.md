@@ -44,6 +44,14 @@ agy plugin install https://github.com/hinson0/agy-bot
 - **移除**只删除选中的待发项。**停止**只结束当前回合。
 - **加塞**让分身优先处理选中的消息，其余项保留原顺序。若之前的回复只完成了一部分，对话里会保留这段文字。
 
+## 整理私有记忆
+
+打开「详情 → 记忆」。新旧分身默认每晚按本地时间 03:00 自动整理。可以改为每周一、调整时间或关闭自动整理。休眠错过多次时，工作台在分身空闲后只补跑最近一次。关闭自动整理后仍可点击「立即整理」。
+
+- 没有新增对话时不调用模型。有新增对话时，分身使用自己的执行引擎，在独立只读会话中处理新增对话和当前 `MEMORY.md`。整理期间发出的消息先入队。
+- 打开「文件」可查看更新后的 `MEMORY.md` 和归档的旧条目 `memory/archive.md`。对话里的整理回执不计未读，点击「查看 / 撤销」可查看摘要、还原两份文件。若文件已被修改，工作台会拒绝覆盖。
+- 撤销会恢复整理前的消息进度。下次手动整理或到达新的时间点时，这些对话会重新参与整理。
+
 ## 让巡检只在需要时调用模型
 
 打开「定时 → 新建计划」。例如把默认工作目录设为一个可信的 Git 工作区，设置工作日每 15 分钟检查一次改动。
@@ -70,7 +78,7 @@ agy plugin install https://github.com/hinson0/agy-bot
 
 | 位置或接口 | 读取与写入范围 |
 | --- | --- |
-| `${PLUGIN_DATA}` | 读写 `USER.md`、`bots/<id>/`、`memory.sqlite` 和 SQLite 日志。包括配置、记忆索引、消息、巡检历史、提醒和待发队列。未设置时使用 `~/.gemini/antigravity/plugin_data/agy-bot` |
+| `${PLUGIN_DATA}` | 读写 `USER.md`、`bots/<id>/`、`memory.sqlite` 和 SQLite 日志。包括配置、记忆索引、整理快照、消息、巡检历史、提醒和待发队列。未设置时使用 `~/.gemini/antigravity/plugin_data/agy-bot` |
 | `${PLUGIN_ROOT}` | 同步本插件管理的 `rules/bot-*.md` 和 `agents/bot-*.md`，包含分身描述及人设摘要。默认安装目录为 `~/.gemini/config/plugins/agy-bot` |
 | `~/.gemini/antigravity/brain` | 补全时只读扫描最近 100 个候选会话的 `transcript.jsonl`，跳过内部会话及前 64 KiB 没有完整用户消息的日志。`AGY_BOT_BRAIN_DIRS` 可覆盖默认目录，多目录在 macOS/Linux 用冒号分隔，Windows 用分号。仅显式传话通过宿主接口唤醒普通会话 |
 | 本机 CLI 和工作目录 | 复用已有登录。当前分身的上下文、引用片段和消息会交给所选引擎处理。按需选择只读、工作区可写或完全访问。完全访问会放宽引擎限制 |

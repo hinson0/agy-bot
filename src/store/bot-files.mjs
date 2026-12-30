@@ -120,7 +120,7 @@ function validateFile(stat) {
   check(stat.size <= maxFileBytes, '文件超过 512 KB', 413)
 }
 
-function readText(target, stat) {
+export function readText(target, stat = inspect(target)) {
   validateFile(stat)
   const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {

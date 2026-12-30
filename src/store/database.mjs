@@ -53,13 +53,28 @@ export function openDatabase(path, { initialize = true } = {}) {
     CREATE TRIGGER IF NOT EXISTS memory_delete AFTER DELETE ON memories BEGIN
       INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', old.rowid, old.content);
     END;
+    CREATE TABLE IF NOT EXISTS tidy_state (
+      bot_id TEXT PRIMARY KEY, last_checked_slot TEXT NOT NULL,
+      last_run_slot TEXT, last_run_at TEXT, cursor INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS tidy_runs (
+      id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, slot TEXT NOT NULL, started_at TEXT NOT NULL,
+      previous_cursor INTEGER NOT NULL, through_cursor INTEGER NOT NULL,
+      before_memory TEXT NOT NULL, before_memory_hash TEXT NOT NULL,
+      before_archive TEXT, before_archive_hash TEXT,
+      memory_hash TEXT, archive_hash TEXT, summary TEXT, receipt_id TEXT UNIQUE,
+      finished_at TEXT, undone_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS tidy_history ON tidy_runs(bot_id);
     CREATE TABLE IF NOT EXISTS routine_runs (id TEXT PRIMARY KEY, bot_id TEXT, schedule_id TEXT, result TEXT);
     CREATE INDEX IF NOT EXISTS routine_history ON routine_runs(bot_id, schedule_id);
     CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, bot_id TEXT, content TEXT, delivered_at TEXT);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
   const runColumns = new Set(db.prepare('PRAGMA table_info(routine_runs)').all().map(column => column.name))
-  if (!db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'interrupted')) {
+  const messageColumns = new Set(db.prepare('PRAGMA table_info(messages)').all().map(column => column.name))
+  if (!messageColumns.has('routine')) db.exec('ALTER TABLE messages ADD COLUMN routine INTEGER NOT NULL DEFAULT 0')
+  if (!messageColumns.has('interrupted')) {
     db.exec('ALTER TABLE messages ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0')
   }
   for (const column of ['status', 'started_at', 'finished_at', 'webhook_status', 'webhook_detail']) {
@@ -82,26 +97,9 @@ export function syncMemory(db, botId, path, input, deletedId) {
     if (current !== doc) save(path, doc)
     return doc
   }
-  const previous = new Map()
-  for (const { content, id } of db.prepare('SELECT * FROM memories WHERE bot_id=? ORDER BY position DESC').all(botId)) {
-    if (id === deletedId) continue
-    if (!previous.has(content)) previous.set(content, [])
-    previous.get(content).push(id)
-  }
   db.exec('BEGIN IMMEDIATE')
   try {
-    db.prepare('DELETE FROM memories WHERE bot_id=?').run(botId)
-    const add = db.prepare('INSERT INTO memories(id,bot_id,content,position) VALUES(?,?,?,?)')
-    let position = 0
-    for (const block of doc.split(/(?:\r?\n[ \t]*){2,}/)) {
-      const content = block.trim()
-      if (content) {
-        const offset = doc.indexOf(content, position)
-        add.run(previous.get(content)?.pop() ?? randomUUID(), botId, content, offset)
-        position = offset + content.length
-      }
-    }
-    db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, hash)
+    indexMemory(db, botId, doc, deletedId, hash)
     db.exec('COMMIT')
   } catch (error) {
     safeRollback(db)
@@ -109,6 +107,29 @@ export function syncMemory(db, botId, path, input, deletedId) {
   }
   if (current !== doc) save(path, doc)
   return doc
+}
+
+// 由调用方持有事务，整理与撤销可将索引、消息游标和回执一起提交。
+export function indexMemory(db, botId, doc, deletedId, hash = createHash('sha256').update(doc).digest('hex')) {
+  const key = 'memory:' + botId
+  const previous = new Map()
+  for (const { content, id } of db.prepare('SELECT * FROM memories WHERE bot_id=? ORDER BY position DESC').all(botId)) {
+    if (id === deletedId) continue
+    if (!previous.has(content)) previous.set(content, [])
+    previous.get(content).push(id)
+  }
+  db.prepare('DELETE FROM memories WHERE bot_id=?').run(botId)
+  const add = db.prepare('INSERT INTO memories(id,bot_id,content,position) VALUES(?,?,?,?)')
+  let position = 0
+  for (const block of doc.split(/(?:\r?\n[ \t]*){2,}/)) {
+    const content = block.trim()
+    if (content) {
+      const offset = doc.indexOf(content, position)
+      add.run(previous.get(content)?.pop() ?? randomUUID(), botId, content, offset)
+      position = offset + content.length
+    }
+  }
+  db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, hash)
 }
 
 const wordSegmenter = new Intl.Segmenter('zh', { granularity: 'word' })
@@ -204,12 +225,15 @@ export function recallMemories(db, botId, query = '', { fallbackTerms = [], limi
   return scored.slice(0, limit).map(({ id, content }) => ({ id, content }))
 }
 
-export function appendMessage(db, botId, input, role = 'user') {
+export function appendMessage(db, botId, input, role = 'user', routine = false) {
   const content = redactSecrets(string(input, true))
   db.prepare('INSERT OR IGNORE INTO threads VALUES(?,?)').run(randomUUID(), botId)
   const { id: thread } = db.prepare('SELECT id FROM threads WHERE bot_id=?').get(botId)
   const message = { id: randomUUID(), role, content, createdAt: new Date().toISOString() }
-  db.prepare('INSERT INTO messages(id,thread_id,role,content,created_at) VALUES(?,?,?,?,?)')
-    .run(message.id, thread, message.role, content, message.createdAt)
+  // 来源随消息一起写入。离线唤醒可能先于工作台升级，普通消息仍使用旧库已有的列。
+  const insert = routine
+    ? 'INSERT INTO messages(id,thread_id,role,content,created_at,routine) VALUES(?,?,?,?,?,1)'
+    : 'INSERT INTO messages(id,thread_id,role,content,created_at) VALUES(?,?,?,?,?)'
+  db.prepare(insert).run(message.id, thread, message.role, content, message.createdAt)
   return message
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileBotContext, redactSecrets } from '../store/index.mjs'
 import { check, directory, slug, string } from '../store/files.mjs'
@@ -203,14 +204,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     }
   }
 
-  // 同步占用分身并落盘，HTTP 可立即返回。调用方须消费或监听返回的 completed Promise。
-  function startTurn({
-    store, bot, prompt, cwd, permissionMode = bot.permissionMode,
-    additionalContext = '', userMessage: savedMessage, shouldMarkUnread, acceptMessage,
-    onDelta = () => {}, onEvent = () => {}, signal, env = process.env
-  }) {
-    signal?.throwIfAborted()
-    check(!findActiveByBot(bot.id), '该分身正在回复，请先停止当前回合', 409)
+  function executionOptions(bot, permissionMode) {
     const driver = getDriver(bot.engine)
     check(driver, '尚未注册该执行引擎')
     check(['read-only', 'workspace-write', 'full-access'].includes(permissionMode), '权限档位无效')
@@ -218,8 +212,44 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     const effort = bot.effort === 'default' ? undefined : bot.effort
     check(!model || !/^-|[\r\n\0]/.test(model), '模型标识无效')
     check(!effort || efforts.includes(effort), '思考档位无效')
+    return { driver, model, effort }
+  }
+
+  // 整理只借用已注册驱动，不加载普通会话、不保存会话标识，也不转发模型输出。
+  async function runTidyUp({ bot, prompt, env }) {
+    const permissionMode = 'read-only'
+    const { driver, model, effort } = executionOptions(bot, permissionMode)
+    const cwd = mkdtempSync(resolve(tmpdir(), 'agy-tidy-'))
+    const signal = AbortSignal.timeout(300000)
+    let text = ''
+    try {
+      const result = await driver.runTurn({
+        runId: 'tidy:' + randomUUID(), bot: { ...bot, permissionMode, defaultCwd: '' },
+        permissionMode, cwd, env, model, effort, signal, prompt, context: '',
+        input: internalMarker + '\n' + prompt,
+        onSession() {}, onActivity() {}, onTurnComplete() {},
+        onDelta(chunk) { text += chunk }
+      })
+      signal.throwIfAborted()
+      return result?.text || text
+    } catch {
+      check(false, '记忆整理失败，请检查引擎后重试', 502)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  }
+
+  // 同步占用分身并落盘，HTTP 可立即返回。调用方须消费或监听返回的 completed Promise。
+  function startTurn({
+    store, bot, prompt, cwd, permissionMode = bot.permissionMode,
+    routine = false, additionalContext = '', userMessage: savedMessage, shouldMarkUnread, acceptMessage,
+    onDelta = () => {}, onEvent = () => {}, signal, env = process.env
+  }) {
+    signal?.throwIfAborted()
+    check(!findActiveByBot(bot.id), '该分身正在回复，请先停止当前回合', 409)
+    const { driver, model, effort } = executionOptions(bot, permissionMode)
     cwd = workDir(store, bot, cwd)
-    const userMessage = savedMessage ?? acceptMessage?.() ?? store.addMessage(bot.id, prompt)
+    const userMessage = savedMessage ?? acceptMessage?.() ?? store.addMessage(bot.id, prompt, { routine })
     const controller = new AbortController()
     const runId = 'run:' + randomUUID()
     const run = {
@@ -296,7 +326,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         const rawText = typeof result?.text === 'string' && result.text ? result.text : run.text
         check(typeof rawText === 'string' && rawText.trim(), '引擎没有返回文本，请检查模型和登录状态')
         const message = store.saveReply(bot.id, rawText, {
-          engine: driver.id, cwd, engineSessionId, unread: shouldMarkUnread?.(bot.id)
+          engine: driver.id, cwd, engineSessionId, routine, unread: shouldMarkUnread?.(bot.id)
         })
         event('message', { message })
         return { runId, userMessage, message, engineSessionId, text: message.content }
@@ -305,7 +335,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         if (run.interrupted) {
           if (run.text.trim()) {
             const message = store.saveReply(bot.id, run.text, {
-              engine: driver.id, cwd, engineSessionId, interrupted: true
+              engine: driver.id, cwd, engineSessionId, routine, interrupted: true
             })
             event('message', { message })
           } else if (engineSessionId) {
@@ -339,6 +369,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     abortTurn,
     abortAll,
     startTurn,
+    runTidyUp,
     runTurn
   })
 }

@@ -25,7 +25,7 @@ export function formatRelayPrompt(source, hopCount, body) {
 }
 
 export async function sendToTarget({
-  store, engine, startTurn, hostSession, sourceBotId, targetType, targetId, message, title,
+  store, engine, tidying, startTurn, hostSession, sourceBotId, targetType, targetId, message, title,
   hopCount = 0, maxHops = 1, wait = false, env = process.env, signal
 }) {
   const blocked = hopLimit(hopCount, maxHops)
@@ -37,6 +37,7 @@ export async function sendToTarget({
   if (targetType === 'bot') {
     check(targetId !== sourceBotId, '不能给当前分身传话')
     const bot = store.getBot(targetId)
+    if (tidying?.(bot.id)) return { ok: false, status: 'busy', reason: '目标分身正在整理记忆，请稍后重试' }
     if (engine?.currentTurn(bot.id)) {
       return { ok: false, status: 'busy', reason: '目标分身正在回复，请稍后重试' }
     }

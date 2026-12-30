@@ -1,6 +1,7 @@
 import { check, string } from '../store/files.mjs'
 
 export const botFileRoute = /^\/api\/bots\/([^/]+)\/(files?)$/
+export const tidyRunRoute = /^\/api\/bots\/([^/]+)\/tidy-up\/runs\/([^/]+)(\/undo)?$/
 
 async function jsonBody(req, fileRequest) {
   const chunks = []
@@ -83,6 +84,13 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
   const id = decodeURIComponent(encoded)
   workbench.getBot(id)
 
+  const tidy = tidyRunRoute.exec(url.pathname)
+  if (tidy) {
+    const runId = decodeURIComponent(tidy[2])
+    if (method === 'GET' && !tidy[3]) return { run: workbench.getTidyUpRun(id, runId) }
+    if (method === 'POST' && tidy[3]) return workbench.undoTidyUp(id, runId)
+  }
+
   const routine = /^\/schedules\/([^/]+)\/(run|runs)$/.exec(suffix)
   if (routine) {
     const scheduleId = decodeURIComponent(routine[1])
@@ -106,6 +114,7 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
   }
 
   switch (method + ' ' + suffix) {
+    case 'POST /tidy-up/run': return workbench.runTidyUp(id)
     case 'GET /queue': return { queue: workbench.listQueue(id) }
     case 'GET ': return workbench.getBotDetail(id)
     case 'PATCH ': return workbench.updateBot(id, body)

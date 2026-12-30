@@ -8,7 +8,7 @@ import { getDataDir, redactSecrets } from '../store/index.mjs'
 import { check, exists, read, save } from '../store/files.mjs'
 import { getSyncRoot } from '../host-sync/sync.mjs'
 import { createWorkbench } from '../workbench/index.mjs'
-import { api, botFileRoute } from './api.mjs'
+import { api, botFileRoute, tidyRunRoute } from './api.mjs'
 import { createSseAdapter } from './streams.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
@@ -57,7 +57,7 @@ function authorize(req, url, { hostToken, localToken, csrf, session, requireRead
     headers['sec-fetch-site'] !== 'cross-site'
   const trustedHostFrame = requireReadAuth && validToken && isAllowedHostFrameOrigin(origin)
   check(sameOrigin || trustedHostFrame, '拒绝跨站访问', 403)
-  if (req.method === 'GET' && !requireReadAuth && !botFileRoute.test(url.pathname)) return
+  if (req.method === 'GET' && !requireReadAuth && !botFileRoute.test(url.pathname) && !tidyRunRoute.test(url.pathname)) return
   const cookie = headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(cookieName + '='))
   const validSession = matches(cookie?.slice(cookieName.length + 1), session)
   const validCsrf = matches(headers['x-agy-bot-csrf'], csrf)

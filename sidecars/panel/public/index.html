@@ -121,6 +121,17 @@
         </form>
       </section>
       <section id="memory" hidden>
+        <fieldset id="tidyUp" aria-label="记忆整理">
+          <label class="row"><strong>自动整理记忆</strong><input id="tidyOn" type="checkbox" role="switch"></label>
+          <div class="tidy-schedule">
+            <label>周期<select id="tidyEvery"><option value="night">每晚</option><option value="week">每周一</option></select></label>
+            <label>本地时间<input id="tidyAt" type="time" required></label>
+          </div>
+          <div class="row">
+            <small id="tidyStatus" role="status"></small>
+            <button id="tidyNow" type="button">立即整理</button>
+          </div>
+        </fieldset>
         <div class="row"><strong>私有记忆</strong><button id="editDoc">编辑全文</button></div>
         <input type="search" id="query" aria-label="检索记忆" placeholder="检索记忆…">
         <div id="results"></div>

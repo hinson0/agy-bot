@@ -21,7 +21,13 @@ async function fixture(t, token = randomUUID()) {
   })
   async function start() {
     if (server) await close()
-    server = createPanelServer({ PLUGIN_DATA: dataDir, PLUGIN_ROOT: join(dataDir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_TOKEN: token })
+    const driver = {
+      id: 'agy', label: '测试引擎', probe: async () => ({ available: true }), listModels: async () => [],
+      runTurn: async () => ({ text: '测试回复' }), abortTurn() {}
+    }
+    server = createPanelServer({
+      PLUGIN_DATA: dataDir, PLUGIN_ROOT: join(dataDir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_TOKEN: token
+    }, { ports: { drivers: [driver] } })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = 'http://127.0.0.1:' + server.address().port
@@ -346,4 +352,19 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
     sandbox.renderMarkdown(root, md)
     assert.ok(root.children.length > 0)
   }
+})
+
+test('两入口的详情记忆页提供整理计划，整理回执独立于消息气泡且支持展开撤销', async t => {
+  const { request } = await fixture(t)
+  for (const path of ['/', '/sidebar']) {
+    const html = await (await request(path)).text()
+    const settings = html.match(/<section id="memory"[\s\S]*?<\/section>/)?.[0] ?? ''
+    for (const text of ['自动整理', '每晚', '每周一', 'type="time"', '立即整理', 'tidyStatus']) assert.ok(settings.includes(text), text)
+  }
+  const script = await (await request('/app.js')).text()
+  assert.doesNotMatch(script, /innerHTML/)
+  for (const text of ['tidyUpRunId', 'tidy-up', '查看 / 撤销', '撤销本次整理', '已撤销', 'lastRunAt', 'refreshMemory']) {
+    assert.ok(script.includes(text), text)
+  }
+  assert.match(script, /if \(message.tidyUpRunId\) return/)
 })

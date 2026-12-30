@@ -23,8 +23,15 @@ const seed = {
 const MASCOTS = ['visor', 'radar', 'owl', 'prism', 'core', 'bolt']
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
-function botConfig(input, current) {
-  const now = new Date().toISOString()
+function tidyConfig(value = { on: true, every: 'night', at: '03:00' }) {
+  check(value && typeof value === 'object' && Object.keys(value).length === 3, '记忆整理配置无效')
+  const { on, every, at } = value
+  check(typeof on === 'boolean' && ['night', 'week'].includes(every), '记忆整理开关或周期无效')
+  check(typeof at === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(at), '记忆整理时间须为 HH:MM')
+  return { on, every, at }
+}
+
+function botConfig(input, current, now = new Date().toISOString()) {
   const data = { ...current, ...input }
   const { permissionMode = 'read-only', mountedSkills = [] } = data
   const mascot = string(data.mascot ?? '')
@@ -39,7 +46,7 @@ function botConfig(input, current) {
     name, role: string(data.role ?? ''),
     engine: string(data.engine ?? 'agy', true), model: string(data.model ?? 'default'),
     effort: string(data.effort ?? 'default'), defaultCwd: string(data.defaultCwd ?? ''),
-    mascot, color,
+    mascot, color, tidyUp: tidyConfig(data.tidyUp),
     permissionMode, mountedSkills: [...new Set(mountedSkills.map(slug))],
     unreadCount: current?.unreadCount ?? 0, createdAt: current?.createdAt ?? now, updatedAt: now
   }
@@ -59,7 +66,8 @@ function schedules(items, options, fromDisk = false) {
 }
 
 export class Store {
-  constructor(dataDir = getDataDir(), { initialize = true, allowLoopbackWebhook = false } = {}) {
+  constructor(dataDir = getDataDir(), { initialize = true, allowLoopbackWebhook = false, now = Date.now } = {}) {
+    this.now = now
     this.webhookOptions = { allowLoopbackWebhook }
     this.root = join(dataDir, 'bots')
     this.profile = join(dataDir, 'USER.md')
@@ -80,7 +88,12 @@ export class Store {
         this.db.prepare("INSERT INTO meta VALUES('initialized','1')").run()
       }
       for (const id of this.botIds()) {
-        if (exists(this.path(id, 'bot.json'))) {
+        const config = this.path(id, 'bot.json')
+        if (exists(config)) {
+          // 只补缺失字段，保留原时间戳及未知字段。损坏的配置由各分身单独报错。
+          let raw
+          try { raw = JSON.parse(read(config)) } catch { /* 不覆盖损坏的配置 */ }
+          if (raw?.id === id && !Object.hasOwn(raw, 'tidyUp')) saveJson(config, { ...raw, tidyUp: tidyConfig() })
           this.memoryDoc(id)
           for (const name of ['memory', 'workspace']) {
             const path = this.path(id, name)
@@ -149,7 +162,7 @@ export class Store {
   }
 
   createBot(input) {
-    const bot = botConfig(input)
+    const bot = botConfig(input, undefined, new Date(this.now()).toISOString())
     check(!bot.mountedSkills.length, '请先创建专属技能')
     const dir = join(this.root, bot.id)
     check(!exists(dir), '分身标识已存在', 409)
@@ -174,7 +187,7 @@ export class Store {
 
   updateBot(id, input, maxBytes) {
     check(input.id === undefined || input.id === id, '无法更改分身标识')
-    const bot = botConfig(input, this.getBot(id))
+    const bot = botConfig(input, this.getBot(id), new Date(this.now()).toISOString())
     const names = this.skills(id).map(skill => skill.name)
     check(bot.mountedSkills.every(name => names.includes(name)), '请先创建专属技能')
     return this.writeBot(bot, maxBytes)
@@ -202,7 +215,7 @@ export class Store {
     try {
       renameSync(dir, trash)
       moved = true
-      for (const table of ['threads', 'memories', 'routine_runs', 'inbox', 'message_queue']) {
+      for (const table of ['threads', 'memories', 'routine_runs', 'tidy_state', 'tidy_runs', 'inbox', 'message_queue']) {
         this.db.prepare('DELETE FROM ' + table + ' WHERE bot_id=?').run(id)
       }
       this.db.prepare("DELETE FROM outbox WHERE source_bot_id=? OR (target_type='bot' AND target_id=?)").run(id, id)
@@ -289,18 +302,20 @@ export class Store {
   messages(id) {
     this.getBot(id)
     return this.db.prepare(`
-      SELECT m.* FROM messages m
+      SELECT m.*, r.id AS tidy_id, r.undone_at FROM messages m LEFT JOIN tidy_runs r ON r.receipt_id=m.id
       JOIN threads t ON m.thread_id=t.id WHERE t.bot_id=? ORDER BY m.rowid
     `).all(id).map(row => {
       const message = { id: row.id, role: row.role, content: row.content, createdAt: row.created_at }
+      if (row.tidy_id) message.tidyUpRunId = row.tidy_id
+      if (row.undone_at) message.undone = true
       if (row.interrupted) message.interrupted = true
       return message
     })
   }
 
-  addMessage(id, content) {
+  addMessage(id, content, { routine } = {}) {
     this.getBot(id)
-    return appendMessage(this.db, id, content)
+    return appendMessage(this.db, id, content, 'user', routine)
   }
 
   recentMessages(id, limit) {
@@ -348,11 +363,11 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)
   }
 
-  saveReply(id, content, { engine, cwd, engineSessionId, unread = false, interrupted = false }) {
+  saveReply(id, content, { engine, cwd, engineSessionId, routine, unread = false, interrupted = false }) {
     const bot = this.getBot(id)
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const message = appendMessage(this.db, id, content, 'assistant')
+      const message = appendMessage(this.db, id, content, 'assistant', routine)
       if (interrupted) {
         this.db.prepare('UPDATE messages SET interrupted=1 WHERE id=?').run(message.id)
         message.interrupted = true

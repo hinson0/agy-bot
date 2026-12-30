@@ -139,6 +139,19 @@ details { margin: 12px 0; }
 summary { padding: 4px 0; font-weight: 600; }
 details label { margin-top: 10px; }
 #mounts, #results { margin: 10px 0 18px; }
+#tidyUp { padding: 0 0 16px; margin: 0 0 16px; border: 0; border-bottom: 1px solid var(--ab-border); }
+#tidyUp strong { font-size: 14px; color: var(--ab-text); }
+#tidyOn {
+  appearance: none; width: 34px; height: 20px; border-radius: 10px; padding: 2px;
+  background: var(--ab-muted); border: none;
+}
+#tidyOn::before { content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); }
+#tidyOn:checked { background: var(--ab-primary); }
+#tidyOn:checked::before { transform: translateX(14px); }
+.tidy-schedule { display: grid; grid-template-columns: 1fr 1.2fr; gap: 10px; margin-top: 12px; }
+#tidyUp :is(select, input[type=time]) { height: 36px; padding: 5px 7px; margin-top: 4px; }
+#tidyNow { flex: none; color: var(--ab-primary); }
+#tidyStatus { white-space: pre-line; font-variant-numeric: tabular-nums; }
 .entry { border-bottom: 1px solid var(--ab-border); padding: 10px 0; white-space: pre-wrap; }
 .entry button { flex: none; padding: 4px 7px; }
 .danger, #deleteBot, .entry button { color: var(--ab-danger); font-size: 13px; }
@@ -321,6 +334,15 @@ main { container-type: inline-size; }
 article.receipt { margin: 10px auto; max-width: 100%; text-align: center; }
 article.receipt div { background: var(--ab-card); color: var(--ab-muted); font-size: 12px; padding: 7px 12px; border-radius: 14px; }
 article.receipt time { display: none; }
+.tidy-receipt { margin: 10px auto; color: var(--ab-muted); font-size: 12px; width: fit-content; max-width: 100%; }
+.tidy-receipt summary { list-style: none; text-align: center; font: inherit; }
+.tidy-receipt summary::-webkit-details-marker { display: none; }
+.tidy-receipt summary span { margin-left: 10px; color: var(--ab-primary); font-weight: 550; }
+.tidy-receipt summary:hover span { text-decoration: underline; }
+.tidy-receipt section { padding: 8px 0; border-top: 1px solid var(--ab-border); text-align: center; }
+.tidy-receipt ul { margin: 6px 0; padding-left: 20px; text-align: left; }
+.tidy-receipt button { color: var(--ab-primary); font-size: inherit; border: none; padding: 5px; }
+.tidy-receipt [role=alert] { display: block; color: var(--ab-danger); }
 
 #unread { margin-left: auto; flex: none; color: var(--ab-danger); padding: 3px 7px; font-size: 12px; }
 #otherUnread { display: none; }
