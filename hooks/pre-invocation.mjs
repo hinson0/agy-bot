@@ -25,11 +25,7 @@ function mention(text, bots) {
 function guestReply(store, { bot, query }, input) {
   const workspace = Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : undefined
   const cwd = [input.cwd, workspace].find(path => typeof path === 'string' && path.trim())
-  const words = new Intl.Segmenter('zh', { granularity: 'word' }).segment(query)
-  const terms = [...words].filter(word => word.isWordLike && word.segment.length > 1).map(word => word.segment)
-  // 分词器可能把中文词拆成两个单字，额外按相邻汉字检索，避免用单字召回大量无关记忆。
-  for (const match of query.matchAll(/(?=(\p{Script=Han}{2}))/gu)) terms.push(match[1])
-  const context = compileBotContext({ store, botId: bot.id, query, sync: false, fallbackTerms: [...new Set(terms)].slice(0, 12) })
+  const context = compileBotContext({ store, botId: bot.id, query, sync: false })
   return redactSecrets([
     `【单轮客串回复】仅限本轮以「${bot.name}」身份回答用户这一句。执行引擎为 ${bot.engine}，权限上限为 ${bot.permissionMode}，不得放宽当前聊天权限。`,
     `优先委派已同步的子代理 bot-${bot.id} 或按该分身配置执行。`,

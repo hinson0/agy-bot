@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readdirSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
-import { appendMessage, openDatabase, safeRollback, search, syncMemory } from './database.mjs'
+import { appendMessage, openDatabase, recallMemories, safeRollback, search, syncMemory } from './database.mjs'
 import { validatePlan } from '../scheduler/config.mjs'
 
 export { getDataDir, redactSecrets }
@@ -330,13 +330,8 @@ export function compileBotContext({ dataDir, botId, query, store: existing, fall
   try {
     const bot = store.getBot(botId)
     const { mountedSkills } = bot
-    const matches = store.memories(botId, query, { sync })
-    if (!matches.length) {
-      for (const term of fallbackTerms) {
-        matches.push(...search(store.db, botId, term))
-        if (matches.length >= 8) break
-      }
-    }
+    if (sync) store.memoryDoc(botId)
+    const matches = recallMemories(store.db, botId, query, { fallbackTerms })
     const notes = [...new Set(matches.map(row => row.content))].slice(0, 8)
     const skills = store.skills(botId).filter(skill => mountedSkills.includes(skill.name))
       .map(skill => `${resolve(store.path(botId, 'skills'), skill.name, 'SKILL.md')} — ${skill.summary}`)

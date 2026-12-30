@@ -102,6 +102,46 @@ export function syncMemory(db, botId, path, input, deletedId) {
   return doc
 }
 
+const wordSegmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+const stopTerms = new Set([
+  '什么', '怎么', '如何', '为什么', '哪些', '哪个', '多少', '是否', '可以', '能够',
+  '帮我', '请问', '告诉', '一下', '一个', '一句话', '刚才', '现在', '今天',
+  '我们', '你们', '他们', '这个', '那个', '这些', '那些', '以及', '或者', '还是',
+  '因为', '所以', '如果', '但是', '然后', '是谁', '是什么', '我的', '你的', '他的', '她的'
+])
+
+export function extractRecallTerms(query = '', extraTerms = []) {
+  const q = string(query).trim().slice(0, 2048)
+  const words = []
+  if (q) {
+    for (const part of wordSegmenter.segment(q)) {
+      if (!part.isWordLike) continue
+      const seg = part.segment.trim()
+      if (Array.from(seg).length >= 2 && !stopTerms.has(seg)) words.push(seg)
+    }
+  }
+  const bigrams = []
+  if (q) {
+    for (const match of q.matchAll(/(?=(\p{Script=Han}{2}))/gu)) {
+      const gram = match[1]
+      if (!stopTerms.has(gram)) bigrams.push(gram)
+    }
+  }
+  const seen = new Set()
+  const out = []
+  for (const raw of [...extraTerms, ...words, ...bigrams]) {
+    if (typeof raw !== 'string') continue
+    const term = raw.trim()
+    if (Array.from(term).length < 2) continue
+    const key = term.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(term)
+    if (out.length >= 48) break
+  }
+  return out
+}
+
 export function search(db, botId, query = '') {
   const q = string(query).trim()
   if (!q) return db.prepare('SELECT id,content FROM memories WHERE bot_id=? ORDER BY position').all(botId)
@@ -117,6 +157,42 @@ export function search(db, botId, query = '') {
     WHERE m.bot_id=? AND (h.rowid IS NOT NULL OR m.content LIKE ? ESCAPE '!')
     ORDER BY h.rank IS NULL, h.rank, m.position
   `).all(phrase, botId, literal)
+}
+
+export function recallMemories(db, botId, query = '', { fallbackTerms = [], limit = 8, recentFallback = 4 } = {}) {
+  const all = db.prepare('SELECT rowid, id, content, position FROM memories WHERE bot_id=? ORDER BY position').all(botId)
+  if (!all.length) return []
+  const q = string(query).trim().slice(0, 2048)
+  const terms = extractRecallTerms(q, fallbackTerms)
+  if (!q && !terms.length) return all.slice(-recentFallback).map(({ id, content }) => ({ id, content }))
+  const ftsTerms = [...new Set([q, ...terms].filter(Boolean))].slice(0, 48)
+  const ftsRanks = new Map()
+  if (ftsTerms.length) {
+    const expr = ftsTerms.map(t => '"' + t.replaceAll('"', '""') + '"').join(' OR ')
+    const hits = db.prepare('SELECT rowid, rank FROM memories_fts WHERE memories_fts MATCH ?').all(expr)
+    for (const row of hits) ftsRanks.set(row.rowid, row.rank)
+  }
+  const qLower = q.toLowerCase()
+  const qLong = Array.from(q).length >= 2
+  const lowerTerms = terms.map(t => [t.toLowerCase(), Array.from(t).length])
+  const scored = []
+  for (const row of all) {
+    const lower = row.content.toLowerCase()
+    let score = 0
+    if (qLong && lower.includes(qLower)) score += 100
+    for (const [term, len] of lowerTerms) {
+      if (lower.includes(term)) score += len >= 3 ? len * 3 : 2
+    }
+    if (ftsRanks.has(row.rowid)) score += 4
+    if (score > 0) scored.push({ ...row, score })
+  }
+  if (!scored.length) return all.slice(-recentFallback).map(({ id, content }) => ({ id, content }))
+  scored.sort((a, b) =>
+    (b.score - a.score) ||
+    ((ftsRanks.get(a.rowid) ?? 0) - (ftsRanks.get(b.rowid) ?? 0)) ||
+    (a.position - b.position)
+  )
+  return scored.slice(0, limit).map(({ id, content }) => ({ id, content }))
 }
 
 export function appendMessage(db, botId, input, role = 'user') {

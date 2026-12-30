@@ -118,6 +118,37 @@ test('FTS5 召回、中文子串、通配符转义、外部编辑与重复段落
   assert.equal(store.db.prepare("SELECT count(*) AS n FROM memories_fts WHERE memories_fts MATCH 'build'").get().n, 0)
 })
 
+test('中文长句关键词与二元组计分召回，零命中时兜底最近核心记忆', t => {
+  const { store, dataDir } = fixture(t)
+  const botId = 'recall-bot'
+  store.createBot({
+    id: botId, name: '召回测试',
+    memoryDoc: [
+      '早期背景一',
+      '早期背景二',
+      '如果构建失败请通知值班同事',
+      '验收暗号是：天王盖地虎',
+      '偏好硬核大模型工程新闻',
+      '禁止提交未脱敏日志'
+    ].join('\n\n')
+  })
+  const hitContext = compileBotContext({
+    dataDir, botId,
+    query: '请用一句话告诉我刚才引用的分身是谁，以及我的验收暗号是什么？'
+  })
+  assert.ok(hitContext.includes('验收暗号是：天王盖地虎'))
+  assert.ok(!hitContext.includes('如果构建失败请通知值班同事'))
+  assert.ok(!hitContext.includes('早期背景一'))
+
+  const fallbackContext = compileBotContext({ dataDir, botId, query: '来一条今日速递' })
+  for (const text of ['如果构建失败请通知值班同事', '验收暗号是：天王盖地虎', '偏好硬核大模型工程新闻', '禁止提交未脱敏日志']) {
+    assert.ok(fallbackContext.includes(text))
+  }
+  assert.ok(!fallbackContext.includes('早期背景一'))
+  assert.ok(!fallbackContext.includes('早期背景二'))
+  assert.deepEqual(store.memories(botId, '来一条今日速递'), [])
+})
+
 test('私钥、令牌和常见凭据在写入原件、索引和消息前遮蔽', t => {
   const { store, botDir } = fixture(t)
   const sample = randomUUID()
