@@ -2,19 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { check, redactSecrets, string } from './files.mjs'
 import { appendMessage, safeRollback } from './database.mjs'
 
-const columns = 'id, seq, content, mentions, hop_count AS hopCount, created_at AS createdAt, updated_at AS updatedAt'
+const columns = 'id, seq, content, stream, mentions, hop_count AS hopCount, created_at AS createdAt, updated_at AS updatedAt'
 
 function decode(row) {
   check(row, '待发消息不存在或已出队', 404)
-  return { ...row, mentions: JSON.parse(row.mentions) }
+  return { ...row, stream: Boolean(row.stream), mentions: JSON.parse(row.mentions) }
 }
 
 function values({ content, mentions, hopCount }) {
-  const json = JSON.stringify(mentions, (key, value) => {
-    if (typeof value !== 'string') return value
-    const safe = redactSecrets(value)
-    check(key !== 'targetId' || safe === value, '引用标识中疑似包含凭据')
-    return safe
+  check(Array.isArray(mentions), '引用目标应为数组')
+  check(Number.isSafeInteger(hopCount) && hopCount >= 0, '传话跳数无效')
+  const json = JSON.stringify(mentions, (_, value) => {
+    check(typeof value !== 'string' || redactSecrets(value) === value, '引用中疑似包含凭据，请移除后发送')
+    return value
   })
   return [redactSecrets(string(content, true)), json, hopCount]
 }
@@ -28,9 +28,9 @@ export function createMessageQueue(db) {
   function enqueue(botId, input) {
     const now = new Date().toISOString()
     return decode(db.prepare(`
-      INSERT INTO message_queue (bot_id,id,content,mentions,hop_count,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?) RETURNING ${columns}
-    `).get(botId, randomUUID(), ...values(input), now, now))
+      INSERT INTO message_queue (bot_id,id,content,mentions,hop_count,stream,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?) RETURNING ${columns}
+    `).get(botId, randomUUID(), ...values(input), Number(input.stream === true), now, now))
   }
 
   function get(botId, id) {
@@ -39,10 +39,15 @@ export function createMessageQueue(db) {
 
   function edit(botId, previous, input) {
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(previous.updatedAt) + 1)).toISOString()
-    return decode(db.prepare(`
+    const row = db.prepare(`
       UPDATE message_queue SET content=?, mentions=?, hop_count=?, updated_at=?
       WHERE bot_id=? AND id=? AND updated_at=? RETURNING ${columns}
-    `).get(...values(input), updatedAt, botId, previous.id, previous.updatedAt))
+    `).get(...values(input), updatedAt, botId, previous.id, previous.updatedAt)
+    if (!row) {
+      get(botId, previous.id)
+      check(false, '待发消息已被修改，请刷新后重试', 409)
+    }
+    return decode(row)
   }
 
   function remove(botId, id) {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { check, redactSecrets, slug, string } from './files.mjs'
+import { check, errorCode, redactSecrets, slug, string } from './files.mjs'
 
 const maxDepth = 24
 const maxEntries = 512
@@ -103,9 +103,14 @@ export function listBotFiles(store, id, root, path = '') {
   try {
     result.roots.push(children(roots, 'workspace', ''))
   } catch (error) {
+    if (!error.status) console.warn('[Agy Bot] 读取外部工作目录失败', id, errorCode(error))
     result.workspaceError = error.status ? error.message : '外部工作目录不可用'
   }
   return result
+}
+
+export function validateRevision(revision) {
+  check(revision === undefined || typeof revision === 'string', '请提供有效文件版本')
 }
 
 export function validateText(content) {

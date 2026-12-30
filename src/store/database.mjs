@@ -72,6 +72,10 @@ export function openDatabase(path, { initialize = true } = {}) {
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
   const runColumns = new Set(db.prepare('PRAGMA table_info(routine_runs)').all().map(column => column.name))
+  if (!db.prepare('PRAGMA table_info(message_queue)').all().some(column => column.name === 'stream')) {
+    // 旧队列固定启动回合，迁移时保留既有行为。
+    db.exec('ALTER TABLE message_queue ADD COLUMN stream INTEGER NOT NULL DEFAULT 1')
+  }
   const messageColumns = new Set(db.prepare('PRAGMA table_info(messages)').all().map(column => column.name))
   if (!messageColumns.has('routine')) db.exec('ALTER TABLE messages ADD COLUMN routine INTEGER NOT NULL DEFAULT 0')
   if (!messageColumns.has('interrupted')) {

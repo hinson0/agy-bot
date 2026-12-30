@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
+import { check, directory, errorCode, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
 import { appendMessage, openDatabase, recallMemories, safeRollback, search, syncMemory } from './database.mjs'
 import { validatePlan } from '../scheduler/config.mjs'
 import { autoBotId } from '../host-sync/names.mjs'
@@ -92,7 +92,9 @@ export class Store {
         if (exists(config)) {
           // 只补缺失字段，保留原时间戳及未知字段。损坏的配置由各分身单独报错。
           let raw
-          try { raw = JSON.parse(read(config)) } catch { /* 不覆盖损坏的配置 */ }
+          try { raw = JSON.parse(read(config)) } catch (error) {
+            if (!error.status) console.warn('[Agy Bot] 跳过无法读取的分身配置', id, errorCode(error))
+          }
           if (raw?.id === id && !Object.hasOwn(raw, 'tidyUp')) saveJson(config, { ...raw, tidyUp: tidyConfig() })
           this.memoryDoc(id)
           for (const name of ['memory', 'workspace']) {
@@ -350,7 +352,7 @@ export class Store {
   }
 
   deleteOutbox(id) {
-    check(this.db.prepare('DELETE FROM outbox WHERE id=?').run(id).changes, '待发记录不存在', 404)
+    check(this.db.prepare('DELETE FROM outbox WHERE id=?').run(id).changes, '离线发件箱记录不存在', 404)
   }
 
   engineSessionId(id, engine, cwd) {

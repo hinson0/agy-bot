@@ -11,14 +11,14 @@ import { createWorkbench } from '../src/workbench/index.mjs'
 
 const id = 'ci-bot'
 const defaults = { on: true, every: 'night', at: '03:00' }
-function fixture(t, runTurn) {
+function fixture(t, runTurn, abortTurn = () => {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-tidy-')))
   const dataDir = join(root, 'data')
   const home = join(dataDir, 'bots', id)
   const clock = { date: new Date(2026, 5, 1, 2, 45) }
   const calls = []
   const driver = {
-    id: 'agy', label: '桩', presets: [], listModels: async () => [], probe: async () => ({ available: true }), abortTurn() {},
+    id: 'agy', label: '桩', presets: [], listModels: async () => [], probe: async () => ({ available: true }), abortTurn,
     runTurn(ctx) { calls.push(ctx); return runTurn?.(ctx) ?? { text: '收到', engineSessionId: 'chat' } }
   }
   const options = { dataDir, syncRoot: join(root, 'plugin'), ports: { drivers: [driver], routineIo: { now: () => clock.date } } }
@@ -94,6 +94,7 @@ test('休眠跨过时间槽仅补跑一次，先快照再只读整理，增量�
   assert.equal(snapshot.before_archive, null)
   assert.match(snapshot.before_memory_hash, /^[a-f0-9]{64}$/)
   assert.equal(ctx.permissionMode, 'read-only')
+  assert.equal(ctx.env.AGY_BOT_INTERNAL, '1')
   assert.notEqual(ctx.cwd, dataDir)
   assert.equal(ctx.model, '测试模型')
   assert.equal(ctx.engineSessionId, undefined)
@@ -263,19 +264,37 @@ test('整理独占分身，允许排队，拒绝删除、加塞和传话，结�
   assert.equal(wb.getBotDetail(id).tidyUpStatus.lastMessageCursor, 0)
 })
 
-test('工作台关闭等待整理完成，不丢回执', async t => {
+test('关闭主动中止整理，等待驱动回收并清除临时目录与未完成的快照', async t => {
   const gate = Promise.withResolvers()
-  const { wb, reopen } = fixture(t, () => gate.promise)
+  const started = Promise.withResolvers()
+  const abort = t.mock.fn()
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { wb, reopen, dataDir } = fixture(t, ctx => {
+    started.resolve(ctx)
+    return gate.promise
+  }, abort)
   await wb.postMessage(id, { content: '换茶' })
   const pending = wb.runTidyUp(id)
+  const ctx = await started.promise
   let closed = false
   const close = wb.close().then(() => { closed = true })
   await new Promise(resolve => setImmediate(resolve))
   const premature = closed
   gate.resolve(answer(output))
-  await Promise.all([pending, close])
+  await assert.rejects(pending, { name: 'AbortError' })
+  await close
+  assert.equal(ctx.env.AGY_BOT_INTERNAL, '1')
+  assert.ok(ctx.signal.aborted)
+  assert.equal(abort.mock.callCount(), 1)
+  assert.equal(abort.mock.calls[0].arguments[0], ctx.runId)
   assert.equal(premature, false)
-  assert.ok((await reopen()).listMessages(id).at(-1).tidyUpRunId)
+  assert.equal(existsSync(ctx.cwd), false)
+  assert.ok(warn.mock.callCount())
+  const db = new DatabaseSync(join(dataDir, 'memory.sqlite'), { readOnly: true })
+  try { assert.equal(db.prepare('SELECT count(*) AS n FROM tidy_runs').get().n, 0) } finally { db.close() }
+  const next = await reopen()
+  assert.equal(next.listMessages(id).length, 1)
+  assert.equal(next.getBotDetail(id).tidyUpStatus.lastMessageCursor, 0)
 })
 
 test('回环接口鉴权、整理期间发消息入队、SSE 推送与重连、撤销冲突和恢复', async t => {
@@ -418,4 +437,83 @@ test('人工删除记忆文件后撤销返回冲突，不重建也不碰归档',
   assert.throws(() => wb.undoTidyUp(id, run.id), { status: 409 })
   assert.equal(existsSync(path), false)
   assert.match(readFileSync(join(home, 'memory', 'archive.md'), 'utf8'), /喜欢乌龙茶/)
+})
+
+test('同文连续整理必须逆序撤销，回执时间、上次整理槽位和时间同步还原', async t => {
+  const { wb, clock } = fixture(t, () => answer({ ...output, archive: [] }))
+  await wb.postMessage(id, { content: '第一轮' })
+  const first = await wb.runTidyUp(id)
+  clock.date.setDate(2)
+  await wb.postMessage(id, { content: '第二轮' })
+  const second = await wb.runTidyUp(id)
+  assert.throws(() => wb.undoTidyUp(id, first.run.id), { status: 409 })
+  const undo = wb.undoTidyUp(id, second.run.id)
+  assert.equal(undo.message.createdAt, second.message.createdAt)
+  assert.deepEqual(undo.message, wb.listMessages(id).at(-1))
+  const previous = wb.getBotDetail(id).tidyUpStatus
+  assert.equal(previous.lastRunAt, first.run.finishedAt)
+  assert.equal(previous.lastRunSlot, first.run.slot)
+  wb.undoTidyUp(id, first.run.id)
+  const empty = wb.getBotDetail(id).tidyUpStatus
+  assert.equal(empty.lastRunAt, null)
+  assert.equal(empty.lastRunSlot, null)
+  assert.equal(empty.lastMessageCursor, 0)
+  assert.equal(empty.lastCheckedSlot, second.run.slot)
+})
+
+test('整理中禁止撤销，模型试图清空原记忆时返回 502 与可操作提示', async t => {
+  const gate = Promise.withResolvers()
+  const { wb, calls, dataDir } = fixture(t, () => calls.length === 1 ? answer(output) : gate.promise)
+  const events = []
+  wb.subscribe(id, e => events.push(e))
+  await wb.postMessage(id, { content: '第一轮' })
+  const first = await wb.runTidyUp(id)
+  await wb.postMessage(id, { content: '第二轮' })
+  const next = wb.runTidyUp(id)
+  try {
+    assert.throws(() => wb.undoTidyUp(id, first.run.id), { status: 409, message: /忙碌/ })
+  } finally {
+    gate.resolve(answer({ ...output, memory: '   ' }))
+  }
+  await assert.rejects(next, { status: 502 })
+  assert.match(events.at(-1).error, /整理结果格式无效/)
+  assert.equal(wb.getBotDetail(id).memoryDoc, output.memory)
+  const db = new DatabaseSync(join(dataDir, 'memory.sqlite'), { readOnly: true })
+  try { assert.equal(db.prepare('SELECT count(*) AS n FROM tidy_runs').get().n, 1) } finally { db.close() }
+})
+
+test('整理按 60 条和 48000 字符分批，单条超长内容安全截断，后续消息不丢不重', async t => {
+  const { wb, calls, reopen } = fixture(t, () => answer({ ...output, archive: [] }))
+  for (let i = 0; i < 61; i++) await wb.postMessage(id, { content: '第' + i + '条' })
+  await wb.postMessage(id, { content: '超长' + '🌳"'.repeat(30000) })
+  await wb.postMessage(id, { content: '末条' })
+  await wb.runTidyUp(id)
+  const next = await reopen()
+  for (let i = 0; i < 3; i++) await next.runTidyUp(id)
+  assert.equal((await next.runTidyUp(id)).status, 'skipped')
+  const batches = calls.map(ctx => JSON.parse(ctx.prompt.split('\n').at(-1)).dialogue)
+  assert.deepEqual(batches.map(rows => rows.length), [60, 1, 1, 1])
+  assert.equal(batches[0].at(-1).content, '第59条')
+  assert.equal(batches[1][0].content, '第60条')
+  assert.ok(batches[2][0].content.startsWith('超长'))
+  assert.ok(batches[2][0].content.isWellFormed())
+  assert.equal(batches[3][0].content, '末条')
+  assert.ok(calls.every(ctx => ctx.prompt.length <= 48000))
+})
+
+test('快照读取受阻时向页面透传安全错误，自动整理日志包含状态和摘要', async t => {
+  const { wb, calls, home, clock } = fixture(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  await wb.postMessage(id, { content: '待整理' })
+  const events = []
+  wb.subscribe(id, event => events.push(event))
+  writeFileSync(join(home, 'memory', 'archive.md'), Buffer.from([0]))
+  clock.date.setHours(8)
+  await wb.tick()
+  assert.equal(calls.length, 0)
+  assert.match(events.at(-1)?.error ?? '', /二进制/)
+  const log = warn.mock.calls.at(-1).arguments.join(' ')
+  assert.match(log, /415.*二进制/)
+  assert.ok(!log.includes(home))
+  await assert.rejects(wb.runTidyUp(id), { status: 415 })
 })

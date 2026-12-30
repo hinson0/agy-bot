@@ -48,12 +48,12 @@ test('忙时原回合继续，队列脱敏、分身隔离、重启保留，删�
   const secret = randomUUID()
   const first = await wb.postMessage(id, {
     content: 'token=' + secret,
-    mentions: [{ type: 'bot', id: 'other', mode: 'relay', relayMessage: 'password=' + secret }]
+    mentions: [{ type: 'bot', id: 'other', mode: 'relay', relayMessage: '转达' }]
   })
   assert.equal(first.status, 'queued')
   assert.equal(first.queued, true)
   assert.equal(first.item.content, 'token=[REDACTED]')
-  assert.equal(first.item.mentions[0].relayMessage, 'password=[REDACTED]')
+  assert.equal(first.item.mentions[0].relayMessage, '转达')
   const second = await wb.postMessage(id, message('第二条'))
   assert.ok(first.item.seq < second.item.seq)
   assert.deepEqual(second.queue, [first.item, second.item])
@@ -255,4 +255,155 @@ test('引擎网关可独立加塞，未提供队列时也能保存用户消息�
   assert.equal((await second.completed).text, '已续接')
   assert.equal(calls[1].engineSessionId, 'session-first')
   assert.deepEqual(store.messages(id).map(m => m.content), ['原始任务', '新任务', '已续接'])
+})
+
+test('巡检前置检查和执行期间均拒绝加塞，私聊只在巡检结束后发送', async t => {
+  const gate = Promise.withResolvers()
+  const inject = t.mock.fn(() => true)
+  const { wb, turns } = fixture(t, { steerTurn: inject }, { execFile: () => gate.promise })
+  wb.schedules(id, [{ id: 'check', name: '前置', enabled: false, cron: '* * * * *', prompt: '检查',
+    precheck: { command: 'echo ok', triggerOn: 'stdout_changed' } }])
+  const job = wb.runScheduleNow(id, 'check')
+  const { item } = await wb.postMessage(id, message('私聊'))
+  try {
+    await assert.rejects(wb.steerQueuedMessage(id, item.id), { status: 409, message: /巡检/ })
+  } finally {
+    gate.resolve({ code: 0, stdout: '已变化' })
+  }
+  await until(() => turns.length > 0)
+  await assert.rejects(wb.steerQueuedMessage(id, item.id), { status: 409, message: /巡检/ })
+  assert.equal(inject.mock.callCount(), 0)
+  assert.equal(turns[0].signal.aborted, false)
+  assert.deepEqual(wb.listQueue(id), [item])
+  turns[0].finish('巡检摘要')
+  assert.equal((await job).summary, '巡检摘要')
+  await until(() => turns.length === 2)
+  assert.equal(turns[1].prompt, '私聊')
+})
+
+test('引擎网关区分巡检和对话，不允许绕过工作台直接向巡检注入消息', async t => {
+  const { dataDir } = fixture(t)
+  const store = new Store(dataDir)
+  t.after(() => store.close())
+  const done = Promise.withResolvers()
+  const runtime = createEngineRuntime({ drivers: [{
+    id: 'agy', probe: async () => ({}), listModels: async () => [], abortTurn() {},
+    runTurn: () => done.promise, steerTurn: () => true
+  }] })
+  const job = runtime.startTurn({ store, bot: store.getBot(id), prompt: '任务', routine: true })
+  try {
+    assert.equal(runtime.currentTurn(id).kind, 'routine')
+    await assert.rejects(runtime.steerTurn(job.runId, { content: '私聊' }), { status: 409 })
+  } finally {
+    done.resolve({ text: '巡检报告' })
+    await job.completed
+  }
+  const chat = runtime.startTurn({ store, bot: store.getBot(id), prompt: '私聊' })
+  assert.equal(runtime.currentTurn(id).kind, 'conversation')
+  await chat.completed
+})
+
+test('驱动未明确确认时零增量续接，保存会话且不写空片段', async t => {
+  for (const response of [undefined, null, {}, { accepted: false }]) {
+    const { wb, turns } = fixture(t, { steerTurn: () => response })
+    await wb.postMessage(id, message('开头'))
+    turns[0].onSession('known-thread')
+    const { item } = await wb.postMessage(id, message('优先'))
+    await wb.steerQueuedMessage(id, item.id)
+    assert.equal(turns.length, 2)
+    assert.equal(turns[1].engineSessionId, 'known-thread')
+    assert.equal(turns[1].prompt, '优先')
+    assert.deepEqual(wb.listMessages(id).map(m => m.content), ['开头', '优先'])
+    assert.deepEqual(wb.listQueue(id), [])
+  }
+})
+
+test('热注入确认与终稿同时到达，先入账用户消息再写终稿', async t => {
+  const ack = Promise.withResolvers()
+  const { wb, turns } = fixture(t, { steerTurn: () => ack.promise })
+  await wb.postMessage(id, message('开头'))
+  const { item } = await wb.postMessage(id, message('补充'))
+  const pending = wb.steerQueuedMessage(id, item.id)
+  turns[0].finish('终稿')
+  ack.resolve({ accepted: true })
+  await pending
+  await until(() => wb.listMessages(id).length === 3)
+  assert.deepEqual(wb.listMessages(id).map(m => m.content), ['开头', '补充', '终稿'])
+  assert.equal(turns.length, 1)
+})
+
+test('加塞入账异常独立报错，不能吞掉已完成的原回合终稿', async t => {
+  const { dataDir } = fixture(t)
+  const store = new Store(dataDir)
+  t.after(() => store.close())
+  const warn = t.mock.method(console, 'warn', () => {})
+  const done = Promise.withResolvers()
+  const ack = Promise.withResolvers()
+  const runtime = createEngineRuntime({ drivers: [{
+    id: 'agy', probe: async () => ({}), listModels: async () => [], abortTurn() {},
+    runTurn: () => done.promise, steerTurn: () => ack.promise
+  }] })
+  const job = runtime.startTurn({ store, bot: store.getBot(id), prompt: '开头' })
+  const injection = runtime.steerTurn(job.runId, { content: '补充', acceptMessage() { throw new Error('入账异常') } })
+  done.resolve({ text: '已完成' })
+  ack.resolve(true)
+  const [chat, steer] = await Promise.allSettled([job.completed, injection])
+  assert.equal(steer.status, 'rejected')
+  assert.equal(chat.status, 'fulfilled')
+  assert.equal(store.messages(id).at(-1).content, '已完成')
+  assert.ok(warn.mock.callCount())
+})
+
+test('原回合结束时非队首加塞引用失效，仍会唤醒队首并提示失败原因', async t => {
+  const { wb, turns } = fixture(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const errors = []
+  wb.subscribe(id, e => { if (e.type === 'queue' && e.error) errors.push(e.error) })
+  await wb.postMessage(id, message('开头'))
+  await wb.postMessage(id, message('队首'))
+  const failed = await wb.postMessage(id, message('引用 @bot:missing'))
+  turns[0].finish('终稿')
+  await assert.rejects(wb.steerQueuedMessage(id, failed.item.id), { status: 404 })
+  await until(() => turns.length === 2)
+  assert.equal(turns[1].prompt, '队首')
+  turns[1].finish('结束')
+  await until(() => errors.length)
+  assert.match(errors[0], /不存在/)
+  assert.ok(warn.mock.callCount() >= 1)
+  assert.deepEqual(wb.listQueue(id), [failed.item])
+})
+
+test('非流式消息入队后重启仍只落盘一次，编辑支持版本冲突提示', async t => {
+  const { wb, reopen, turns } = fixture(t)
+  await wb.postMessage(id, message('开头'))
+  const { item } = await wb.postMessage(id, { content: '只保存' })
+  const patch = { content: '已修改', updatedAt: item.updatedAt }
+  const edited = wb.editQueuedMessage(id, item.id, patch)
+  assert.notEqual(edited.item.updatedAt, item.updatedAt)
+  assert.throws(() => wb.editQueuedMessage(id, item.id, patch), { status: 409 })
+  const next = await reopen()
+  next.start()
+  await until(() => !next.listQueue(id).length)
+  assert.deepEqual(next.listMessages(id).map(m => m.content), ['开头', '已修改'])
+  assert.equal(turns.length, 1)
+  assert.throws(() => next.editQueuedMessage(id, item.id, patch), { status: 404 })
+})
+
+test('队列拒绝含凭据的引用与无效元数据，存储层能区分过期版本和已出队', async t => {
+  const { wb, dataDir } = fixture(t)
+  await wb.postMessage(id, message('开头'))
+  for (const ref of [{ id: 'sk-' + randomUUID() }, { id: 'other', relayMessage: 'token=' + randomUUID() }]) {
+    assert.throws(() => wb.postMessage(id, { ...message('补充'), mentions: [{ type: 'bot', ...ref }] }), { status: 400 })
+  }
+  const store = new Store(dataDir)
+  t.after(() => store.close())
+  const data = { content: '有效项', mentions: [], hopCount: 0 }
+  for (const invalid of [{ mentions: {} }, { hopCount: -1 }, { hopCount: 0.1 }]) {
+    assert.throws(() => store.queue.enqueue(id, { ...data, ...invalid }), { status: 400 })
+  }
+  const original = store.queue.enqueue(id, data)
+  store.queue.edit(id, original, data)
+  assert.throws(() => store.queue.edit(id, original, data), { status: 409 })
+  store.queue.remove(id, original.id)
+  assert.throws(() => store.queue.edit(id, original, data), { status: 404 })
 })

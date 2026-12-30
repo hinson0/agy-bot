@@ -78,14 +78,21 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
         folder.dataset.folder = query.toString()
         folder.open = expanded.has(folder.dataset.folder)
         folder.append(node('summary', name))
+        let hint
+        let requested = false
         folder.ontoggle = async () => {
-          if (!folder.open || folder.children.length > 1 || !folder.isConnected) return
-          const hint = node('small', '正在读取…')
-          folder.append(hint)
+          if (!folder.open || requested || !folder.isConnected) return
+          requested = true
+          if (!hint) {
+            hint = node('small')
+            folder.append(hint)
+          }
+          hint.textContent = '正在读取…'
           try {
             const listing = await api(session.base + '/files?' + query)
             if (folder.isConnected) hint.replaceWith(directory(listing, expanded))
           } catch (error) {
+            requested = false
             hint.textContent = error.message
           }
         }
@@ -255,15 +262,14 @@ function createFileWorkspace({ api, notify, afterSave, revealCanvas }) {
       // 保存途中仍可继续输入，响应只能替换刚才提交的那一版。
       if (file.input.value === draft) loadText(file, result)
       else file.original = result.content.replace(/\r\n?/g, '\n')
-      if (owner === session) {
-        if (result.sync?.ok === false) file.error = '文件已保存，宿主同步失败'
-        if (file.root === 'home') {
-          afterSave(result).catch(error => notify(error.message))
-          if (result.bot && !$('filesPanel').hidden) refresh()
-        }
+      if (result.sync?.ok === false) file.error = '文件已保存，宿主同步失败'
+      if (file.root === 'home' && sessions.get(owner.id) === owner) {
+        afterSave(result, owner.id).catch(error => notify(error.message))
+        if (owner === session && result.bot && !$('filesPanel').hidden) refresh()
       }
     } catch (error) {
       file.error = error.message
+      if (owner !== session || owner.active !== file) notify(owner.id + ' / ' + file.path + ' 保存失败，' + file.error)
     } finally {
       file.saving = false
       update(file)

@@ -11,9 +11,29 @@ import {
   sendToTarget as sendToTargetImpl
 } from '../sessions/index.mjs'
 import { createQueueCoordinator } from './queue.mjs'
-import { listBotFiles, maxFileBytes, openBotFile, validateText } from '../store/bot-files.mjs'
+import { listBotFiles, maxFileBytes, openBotFile, validateRevision, validateText } from '../store/bot-files.mjs'
 import { createTidyUp } from './tidy-up.mjs'
 import { createEventHub } from './event-hub.mjs'
+
+const editableBotFields = new Set(['name', 'role', 'engine', 'model', 'effort', 'permissionMode', 'defaultCwd',
+  'mascot', 'color', 'mountedSkills', 'tidyUp'])
+const readonlyBotFields = new Set(['id', 'createdAt', 'updatedAt', 'unreadCount'])
+
+function editableConfig(config, original) {
+  check(config && typeof config === 'object' && !Array.isArray(config), '分身配置字段无效')
+  const patch = {}
+  for (const [key, value] of Object.entries(config)) {
+    if (readonlyBotFields.has(key)) {
+      // 磁盘中的历史未读数可能与实时计数不同，按打开的文件版本核对只读字段。
+      check(value === original[key], key + ' 为只读字段，不能修改')
+    } else {
+      check(editableBotFields.has(key), '分身配置字段无效')
+      patch[key] = value
+    }
+  }
+  check(Object.keys(patch).length, '请提供可编辑的分身配置字段')
+  return patch
+}
 
 function cloneSyncStatus(status) {
   return {
@@ -25,8 +45,8 @@ function cloneSyncStatus(status) {
 
 /**
  * Workbench 单一深模块外部接缝：
- * 私有持有 Store、EngineRuntime、EventHub、HostSessionPort 与 Scheduler，并协调单源 Relay 传话；
- * 集中收口常驻分身生命周期不变量、宿主同步、重连快照与优雅关闭排空顺序。
+ * 协调对话、传话、巡检与记忆整理的互斥和待发队列交接，
+ * 统一管理分身文件、宿主同步、事件快照与关闭顺序。
  */
 export function createWorkbench({
   dataDir,
@@ -73,7 +93,7 @@ export function createWorkbench({
       onEvent: eventHub.emit,
       onIdle: id => coordinator.resume(id),
       onUpdate: run => {
-        eventHub.notifyState(store.getBot(run.botId), { run })
+        eventHub.refreshState(run.botId, { run })
         onRoutineUpdate?.(run)
       }
     })
@@ -149,8 +169,8 @@ export function createWorkbench({
     scheduler.start()
   }
 
-  // 严格按序排空并保持幂等：置 closing(503) → 停巡检并等待在途巡检与记忆整理 → 中止并等待全部回合
-  // → 等待在途跨会话投递收尾 → 关闭所有事件订阅 → 关闭 SQLite；单步失败不阻断后续清理。
+  // 先拒绝新请求、停止出队、中止整理与传话，再停巡检，等待整理进程与临时目录回收。
+  // 中止剩余回合并等投递收尾后，依次关闭订阅与 SQLite。单步失败不阻断后续清理。
   function close() {
     if (closePromise) return closePromise
     closing = true
@@ -326,6 +346,7 @@ export function createWorkbench({
 
   function writeFile(id, root, path, content, revision) {
     assertOpen()
+    validateRevision(revision)
     validateText(content)
     const file = openBotFile(store, id, root, path)
     check(revision === undefined || file.revision === revision, '文件或目录已变更，请重新打开', 409)
@@ -337,10 +358,7 @@ export function createWorkbench({
         try { config = JSON.parse(content) } catch { check(false, '请输入合法的 JSON') }
         check(redactSecrets(content) === content, '配置中疑似包含凭据，请移除后保存')
         if (path === 'bot.json') {
-          const current = store.getBot(id)
-          check(config && typeof config === 'object' && !Array.isArray(config) && Object.keys(config).length &&
-            Object.keys(config).every(key => Object.hasOwn(current, key)), '分身配置字段无效')
-          effects = updateBot(id, config, maxFileBytes)
+          effects = updateBot(id, editableConfig(config, JSON.parse(file.content)), maxFileBytes)
         } else {
           // 调度器每轮都从 Store 读取计划，无需重启或立即触发巡检。
           check(Array.isArray(config), '巡检计划应为数组')
@@ -364,7 +382,7 @@ export function createWorkbench({
   }
 
   const tidy = createTidyUp({
-    store, engine, env, eventHub, assertOpen, now: scheduler.now,
+    store, engine, env, eventHub, assertOpen, now: scheduler.now, signal: shutdownController.signal,
     occupied: id => engine.currentTurn(id) || scheduler.busy(id) || hasInflightDelivery(id) || store.queue.first(id),
     onIdle: id => coordinator.resume(id)
   })
@@ -375,7 +393,8 @@ export function createWorkbench({
   })
 
   function deliver(bot, body, acceptMessage, steer = false) {
-    check(!tidy.busy(bot.id), '记忆整理中，请稍后再加塞', 409)
+    check(!tidy.busy(bot.id), steer ? '记忆整理中，请稍后再加塞' : '记忆整理中，请稍后再发送', 409)
+    check(!scheduler.busy(bot.id), steer ? '巡检正在运行，请稍后再加塞' : '巡检正在运行，请稍后再发送', 409)
     function startTurn(bot, prompt, options) {
       const resume = () => startPanelTurn(bot, prompt, { ...options, acceptMessage })
       const run = steer && engine.currentTurn(bot.id)

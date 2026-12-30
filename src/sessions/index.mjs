@@ -40,7 +40,7 @@ export function queuedMessage(body, botId) {
   check(Number.isSafeInteger(hopCount) && hopCount >= 0, '传话跳数无效')
   const content = redactSecrets(string(body.content, true))
   const mentions = parseMentions({ ...body, content }, botId, true)
-  return { content, mentions, hopCount }
+  return { content, mentions, hopCount, stream: body.stream === true }
 }
 
 // 只有显式选择传话的目标才接收正文。引用内容、模型回复和嵌套 @ 都不会自动转发。
@@ -50,7 +50,9 @@ export async function postMessage({
   const targets = parseMentions(body, bot.id)
   if (!targets.length) {
     if (body.stream === true) return startTurn(bot, body.content)
-    return { message: store.addMessage(bot.id, body.content) }
+    const message = acceptMessage?.() ?? store.addMessage(bot.id, body.content)
+    if (acceptMessage) emit({ type: 'receipt', botId: bot.id, message })
+    return { message }
   }
   const references = []
   const deliveries = []

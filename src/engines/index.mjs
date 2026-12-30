@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileBotContext, redactSecrets } from '../store/index.mjs'
-import { check, directory, slug, string } from '../store/files.mjs'
+import { check, directory, errorCode, slug, string } from '../store/files.mjs'
 import { createAgyDriver } from './agy-driver.mjs'
 import { createCodexDriver } from './codex-driver.mjs'
 import { cliDriver } from './cli.mjs'
@@ -43,6 +43,7 @@ function turnView(run) {
   return Object.freeze({
     runId: run.runId,
     botId: run.botId,
+    kind: run.routine ? 'routine' : 'conversation',
     userMessage: run.userMessage,
     partial: redactSecrets(run.text),
     activity: redactSecrets(run.activity || '思考中…'),
@@ -56,7 +57,7 @@ function turnView(run) {
  * EngineDriverPort 契约：
  * - 必填：{ id, probe({ env, signal }), listModels({ env, signal }), runTurn(ctx), abortTurn(runId) }
  * - 可选：{ label?, presets?, steerTurn(runId, { content, context, signal }) }
- *   只有驱动确认已接收才应正常返回；拒绝时返回 false 或抛错。
+ *   仅 true、{ accepted: true }、{ ok: true } 表示接收，其余结果均交由中断续接处理。
  * - 排空不变量：触发 abortTurn(runId) 或 signal 中止后，runTurn 须等待子进程清理完成再结束。
  */
 export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltins = true } = {}) {
@@ -115,6 +116,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
           console.warn('[Agy Bot] 引擎探测异常', id, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
         }
         if (info.available) {
+          console.warn('[Agy Bot] 模型目录读取失败，使用预设', id, errorCode(error))
           info.models = [...driver.presets]
           info.diagnostic = '引擎可用，模型目录读取失败，可使用默认模型或手动输入'
         } else {
@@ -149,6 +151,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     const run = active.get(runId)
     check(run || resume, '当前没有对应的运行中回合', 409)
     if (!run) return resume()
+    check(!run.routine, '巡检执行中，无法加塞', 409)
     check(!run.injection && !run.interrupted, '正在加塞，请稍后再试', 409)
     if (run.driver.steerTurn && !run.returned && !run.controller.signal.aborted) {
       const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(5000)])
@@ -160,10 +163,12 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
             run.driver.steerTurn(runId, { content, context, signal }),
             new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
           ])
-        } catch {
+        } catch (error) {
+          console.warn('[Agy Bot] 驱动加塞失败，尝试续接', run.botId, run.driver.id, errorCode(error))
           return
         }
-        if (result === false || result?.ok === false || result?.accepted === false) return
+        const accepted = result === true || result?.accepted === true || result?.ok === true
+        if (!accepted) return
         const userMessage = acceptMessage ? acceptMessage() : run.store.addMessage(run.botId, content)
         run.event('receipt', { message: userMessage })
         return { status: 'running', runId, userMessage }
@@ -216,25 +221,37 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
   }
 
   // 整理只借用已注册驱动，不加载普通会话、不保存会话标识，也不转发模型输出。
-  async function runTidyUp({ bot, prompt, env }) {
+  async function runTidyUp({ bot, prompt, env = process.env, signal: shutdown }) {
+    shutdown?.throwIfAborted()
     const permissionMode = 'read-only'
     const { driver, model, effort } = executionOptions(bot, permissionMode)
+    const runId = 'tidy:' + randomUUID()
+    const signal = AbortSignal.any([shutdown, AbortSignal.timeout(300000)].filter(Boolean))
+    const abort = () => {
+      try { driver.abortTurn(runId) } catch (error) {
+        console.warn('[Agy Bot] 整理中止回调异常', bot.id, driver.id, errorCode(error))
+      }
+    }
     const cwd = mkdtempSync(resolve(tmpdir(), 'agy-tidy-'))
-    const signal = AbortSignal.timeout(300000)
+    signal.addEventListener('abort', abort, { once: true })
     let text = ''
     try {
       const result = await driver.runTurn({
-        runId: 'tidy:' + randomUUID(), bot: { ...bot, permissionMode, defaultCwd: '' },
-        permissionMode, cwd, env, model, effort, signal, prompt, context: '',
+        runId, bot: { ...bot, permissionMode, defaultCwd: '' },
+        permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' }, model, effort, signal, prompt, context: '',
         input: internalMarker + '\n' + prompt,
         onSession() {}, onActivity() {}, onTurnComplete() {},
         onDelta(chunk) { text += chunk }
       })
       signal.throwIfAborted()
       return result?.text || text
-    } catch {
+    } catch (error) {
+      console.warn('[Agy Bot] 整理引擎调用未完成', bot.id, driver.id, errorCode(error))
+      shutdown?.throwIfAborted()
+      check(!signal.aborted, '记忆整理超时，请稍后重试', 504)
       check(false, '记忆整理失败，请检查引擎后重试', 502)
     } finally {
+      signal.removeEventListener('abort', abort)
       rmSync(cwd, { recursive: true, force: true })
     }
   }
@@ -253,7 +270,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     const controller = new AbortController()
     const runId = 'run:' + randomUUID()
     const run = {
-      runId, botId: bot.id, userMessage, controller, driver, store,
+      runId, botId: bot.id, routine, userMessage, controller, driver, store,
       resume: (prompt, additionalContext, acceptMessage) => startTurn({
         store, bot, prompt, additionalContext, acceptMessage, cwd, permissionMode, shouldMarkUnread,
         onDelta, onEvent, signal, env
@@ -321,7 +338,12 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         })
         run.returned = true
         onSession(result?.engineSessionId)
-        if (run.injection) await run.injection
+        if (run.injection) {
+          try { await run.injection } catch (error) {
+            // 加塞请求单独向调用方报错，原回合的终稿仍须入账。
+            console.warn('[Agy Bot] 加塞消息入账失败', bot.id, runId, errorCode(error))
+          }
+        }
         controller.signal.throwIfAborted()
         const rawText = typeof result?.text === 'string' && result.text ? result.text : run.text
         check(typeof rawText === 'string' && rawText.trim(), '引擎没有返回文本，请检查模型和登录状态')
@@ -332,7 +354,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         return { runId, userMessage, message, engineSessionId, text: message.content }
       } catch (error) {
         status = controller.signal.aborted ? 'aborted' : 'error'
-        if (run.interrupted) {
+        if (run.interrupted && (error?.name === 'AbortError' || controller.signal.aborted)) {
           if (run.text.trim()) {
             const message = store.saveReply(bot.id, run.text, {
               engine: driver.id, cwd, engineSessionId, routine, interrupted: true

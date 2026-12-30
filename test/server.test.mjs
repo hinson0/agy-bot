@@ -340,18 +340,52 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
     setTimeout,
     notify: () => {}
   }
-  runInNewContext(source.slice(start, end) + '\nthis.renderMarkdown = renderMarkdown;', sandbox)
+  runInNewContext(source.slice(start, end), sandbox)
 
   const samples = [
     '距离上一份早报一个小时，**又有 3 条新合并的技术更新**，参考 [**官方公告**](https://example.com/a) 和 ~~旧方案~~ 与 *斜体*。',
     '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~'
   ]
-  for (const md of samples) {
+  function render(md) {
     nodeCount = 0
     const root = makeNode('div')
     sandbox.renderMarkdown(root, md)
     assert.ok(root.children.length > 0)
+    return root
   }
+  const walk = node => [node, ...node.children.flatMap(walk)]
+  const tags = (root, tag) => walk(root).filter(node => node.tag === tag)
+  const content = root => walk(root).map(n => n.textContent).join('')
+  const intro = render(samples[0])
+  assert.deepEqual(tags(intro, 'strong').map(content), ['又有 3 条新合并的技术更新', '官方公告'])
+  assert.equal(content(tags(intro, 'del')[0]), '旧方案')
+  assert.equal(content(tags(intro, 'em')[0]), '斜体')
+  const [link] = tags(intro, 'a')
+  assert.equal(link.href, 'https://example.com/a')
+  assert.equal(link.rel, 'noopener noreferrer')
+  assert.equal(link.children[0].tag, 'strong')
+  const blocks = render(samples[1])
+  assert.equal(tags(blocks, 'td').length, 2)
+  assert.equal(tags(blocks, 'li').length, 2)
+  assert.equal(content(tags(blocks, 'blockquote')[0]), '引用 中的 嵌套 内容')
+  assert.equal(content(tags(blocks, 'code')[0]), 'code')
+  const unsafe = '[危险](javascript:alert(1))'
+  assert.equal(tags(render(unsafe), 'a').length, 0)
+  assert.equal(content(render(unsafe)), unsafe)
+  const fence = render('```js\n**原样** https://example.org\n```')
+  assert.equal(tags(fence, 'a').length, 0)
+  assert.equal(content(tags(fence, 'pre')[0]), '**原样** https://example.org')
+  const bare = render('见 https://example.org/guide。！？')
+  assert.equal(tags(bare, 'a')[0].href, 'https://example.org/guide')
+  assert.equal(content(bare), '见 https://example.org/guide。！？')
+  const nested = '**~~'.repeat(10) + '深层正文' + '~~**'.repeat(10)
+  const depth = node => 1 + Math.max(0, ...node.children.map(depth))
+  const deep = render(nested)
+  assert.ok(depth(deep) <= 10)
+  assert.match(content(deep), /深层正文/)
+  const boundary = makeNode('p')
+  sandbox.appendInline(boundary, '**保留原文**', 10)
+  assert.deepEqual(boundary.children.map(n => [n.tag, n.textContent]), [['#text', '**保留原文**']])
 })
 
 test('两入口的详情记忆页提供整理计划，整理回执独立于消息气泡且支持展开撤销', async t => {
@@ -367,4 +401,69 @@ test('两入口的详情记忆页提供整理计划，整理回执独立于消�
     assert.ok(script.includes(text), text)
   }
   assert.match(script, /if \(message.tidyUpRunId\) return/)
+})
+
+test('文件夹读取失败可重新展开，跨页签保存失败有提示，跨分身保存成功通知原分身', async t => {
+  const { runInNewContext } = await import('node:vm')
+  const { request } = await fixture(t)
+  const script = await (await request('/bot-files.js')).text()
+  const nodes = new Map()
+  function node(tag) {
+    return {
+      tag, dataset: {}, children: [], isConnected: true, classList: { toggle() {} },
+      append(...items) { this.children.push(...items) },
+      replaceChildren(...items) { this.children = items },
+      setAttribute() {}, focus() {}, scrollIntoView() {}, querySelectorAll() { return [] },
+      cloneNode() { return node(tag) }
+    }
+  }
+  function get(id) {
+    if (!nodes.has(id)) nodes.set(id, node(id))
+    return nodes.get(id)
+  }
+  get('textEditor').content = { firstElementChild: node('textarea') }
+  get('fileIcon').content = { firstElementChild: node('svg') }
+  const document = { getElementById: get, createElement: node, addEventListener() {} }
+  const create = runInNewContext(script + '\ncreateFileWorkspace', { document, window: document, URLSearchParams })
+  const notices = []
+  const changes = []
+  let attempts = 0
+  let pending
+  const file = { root: 'home', name: 'bot.json', path: 'bot.json', type: 'file', content: '{}', revision: '1' }
+  const ui = create({
+    notify: text => notices.push(text), revealCanvas() {},
+    afterSave: async result => changes.push(result.bot.id),
+    async api(url, method) {
+      if (method === 'PUT') return pending.promise
+      if (url.includes('/file?')) return file
+      if (url.includes('/files?')) { attempts++; throw new Error('读取失败') }
+      return { roots: [{ root: 'home', children: [{ type: 'directory', name: 'memory', path: 'memory' }, file] }] }
+    }
+  })
+  ui.setBot('first')
+  await get('refreshFiles').onclick()
+  const [folder, button] = get('fileTree').children[0].children[1].children
+  for (const open of [true, false, true]) {
+    folder.open = open
+    await folder.ontoggle()
+  }
+  assert.equal(attempts, 2)
+  await button.onclick()
+  const input = get('fileBuffer').children[0]
+  input.value = '{"name":"修改"}'
+  input.oninput()
+  pending = Promise.withResolvers()
+  const failed = get('saveFile').onclick()
+  get('chatTab').onclick()
+  pending.reject(new Error('文件已变更'))
+  await failed
+  assert.match(notices[0], /bot.json.*文件已变更/)
+  await button.onclick()
+  pending = Promise.withResolvers()
+  const saved = get('saveFile').onclick()
+  ui.setBot('second')
+  pending.resolve({ ...file, content: input.value, bot: { id: 'first' } })
+  await saved
+  assert.deepEqual(changes, ['first'])
+  assert.equal(get('filePane').hidden, true)
 })

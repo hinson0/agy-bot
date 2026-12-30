@@ -42,7 +42,16 @@ Keep sending while a bot is busy. Each bot has its own queue above the composer.
 
 - **编辑 (Edit)** changes the text or removes references. Press Enter to save, Shift + Enter for a new line, or Esc to cancel. References are read at delivery time.
 - **移除 (Remove)** deletes only the selected message. **停止 (Stop)** ends only the current turn.
-- **加塞 (Steer)** gives the selected message priority and keeps the others in order. Any partial reply stays in the conversation.
+- **加塞 (Steer)** gives the selected message priority and keeps the others in order. Wait for a running routine or memory tidy-up to finish before steering. Any partial reply stays in the conversation.
+
+## Tidy up private memory
+
+Open 详情 → 记忆 (Details → Memory). New and existing bots default to a nightly tidy-up at 03:00 local time. You can switch to Mondays, change the time or turn off the schedule. After sleep, the workspace catches up on the most recent missed run once the bot is idle. 立即整理 (Tidy now) also works with scheduling off.
+
+- With no new conversation, the bot makes no model call. Otherwise, its engine processes new messages and the current `MEMORY.md` in a separate read-only session. Messages sent during tidy-up go into the message queue.
+- Each run processes up to 60 messages within a 48,000-character prompt budget including existing memory. Remaining messages wait for the next run. If one message exceeds the whole batch's available space, only its beginning is processed. The original chat stays intact.
+- Open 文件 (Files) to see the updated `MEMORY.md` and retired entries in `memory/archive.md`. The receipt in the conversation does not increase the unread count. Select 查看 / 撤销 (View / Undo) to see the summary and restore both files. Undo stops if either file has changed.
+- Undo runs in reverse order, starting with the latest. This restores the previous message position so the next manual or scheduled run can process those messages again.
 
 ## Call the engine only when needed
 
@@ -70,7 +79,7 @@ Save the routine and click 立即运行 (Run now). The first output wakes the bo
 
 | Location or interface | Access |
 | --- | --- |
-| `${PLUGIN_DATA}` | Reads and writes `USER.md`, `bots/<id>/`, `memory.sqlite` and SQLite journals. Stores settings, memory indexes, messages, run history, reminders and queued relays. Falls back to `~/.gemini/antigravity/plugin_data/agy-bot`. |
+| `${PLUGIN_DATA}` | Reads and writes `USER.md`, `bots/<id>/`, `memory.sqlite` and SQLite journals. Stores settings, memory indexes, tidy-up snapshots, messages, run history, reminders, the message queue and the offline outbox. Falls back to `~/.gemini/antigravity/plugin_data/agy-bot`. |
 | `${PLUGIN_ROOT}` | Syncs managed `rules/bot-*.md` and `agents/bot-*.md` files with bot descriptions and persona summaries. The default installation directory is `~/.gemini/config/plugins/agy-bot`. |
 | `~/.gemini/antigravity/brain` | Mention suggestions read the 100 most recent candidate `transcript.jsonl` files, skipping internal chats and logs without a complete user message in the first 64 KiB. Use `AGY_BOT_BRAIN_DIRS` to override the directory list. Separate paths with a colon on macOS/Linux or a semicolon on Windows. Only an explicit relay uses the host API to wake a regular chat. |
 | Local CLIs and working directories | Reuses existing logins. The selected engine receives the bot context, referenced excerpts and messages. Choose read-only, workspace-write or full access. Full access relaxes engine restrictions. |

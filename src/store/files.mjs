@@ -37,6 +37,10 @@ export function redactSecrets(text) {
     .replace(/\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ya29\.)[\w.-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[REDACTED]')
 }
 
+export function errorCode(error) {
+  return redactSecrets(String(error?.code ?? error?.status ?? error?.name ?? 'Error')).replace(/[\r\n]/g, ' ').slice(0, 80)
+}
+
 // lstat 只检查路径的最后一段。调用方须分别检查每一级可编辑的父目录。
 export function exists(path) {
   const stat = lstatSync(path, { throwIfNoEntry: false })

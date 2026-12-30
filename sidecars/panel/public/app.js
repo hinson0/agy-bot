@@ -882,7 +882,10 @@ function connectStream() {
     }
     if (!event.data) return
     let data
-    try { data = JSON.parse(event.data) } catch { return }
+    try { data = JSON.parse(event.data) } catch {
+      console.warn('[Agy Bot] 无法解析事件流消息，已跳过该帧')
+      return
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return
     if (event.type === 'bot-state' || event.type === 'routine') {
       updateBotState(data)
@@ -1212,7 +1215,7 @@ function editQueueRow(row, item, path) {
   actions.append(queueButton('取消', cancel), save)
   form.append(input, actions)
   on(form, 'submit', async () => {
-    await botApi(path, 'PATCH', { content: input.value, mentions: refs })
+    await botApi(path, 'PATCH', { content: input.value, mentions: refs, updatedAt: item.updatedAt })
     if (form.isConnected) cancel()
   })
   input.onkeydown = event => {
@@ -1592,15 +1595,19 @@ const files = createFileWorkspace({
   revealCanvas() {
     if (narrow.matches) drawer(false)
   },
-  async afterSave(result) {
-    const active = bot
+  async afterSave(result, ownerId) {
+    const active = state.bots.find(item => item.id === ownerId)
+    if (!active) return
     if (result.bot) {
       applyConfig(active, result.bot)
+      renderContacts()
+    }
+    if (bot !== active) return
+    if (result.bot) {
       renderTidyConfig()
       for (const input of $('#config').elements) if (input.name) input.value = active[input.name]
       $('#empty h1').textContent = active.name
       $('#empty p').textContent = active.role
-      renderContacts()
       renderRuntime()
     }
     if (result.path === 'SOUL.md') $('#soul textarea').value = result.content

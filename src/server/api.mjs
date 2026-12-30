@@ -1,4 +1,5 @@
 import { check, string } from '../store/files.mjs'
+import { validateRevision } from '../store/bot-files.mjs'
 
 export const botFileRoute = /^\/api\/bots\/([^/]+)\/(files?)$/
 export const tidyRunRoute = /^\/api\/bots\/([^/]+)\/tidy-up\/runs\/([^/]+)(\/undo)?$/
@@ -39,7 +40,10 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
     const path = url.searchParams.get('path') ?? ''
     if (file[2] === 'files' && method === 'GET') return workbench.listFiles(id, root, path)
     if (file[2] === 'file' && method === 'GET') return workbench.readFile(id, root, path)
-    if (file[2] === 'file' && method === 'PUT') return workbench.writeFile(id, root, path, body.content, body.revision)
+    if (file[2] === 'file' && method === 'PUT') {
+      validateRevision(body.revision)
+      return workbench.writeFile(id, root, path, body.content, body.revision)
+    }
     check(false, '文件接口不支持此操作', 405)
   }
   const route = method + ' ' + url.pathname

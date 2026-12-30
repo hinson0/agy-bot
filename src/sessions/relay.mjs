@@ -83,7 +83,7 @@ export async function sendToTarget({
 
   const safeTitle = safeArgument(title || 'Agy Bot · 来自' + source).replace(/[\r\n]+/g, ' ').slice(0, 120)
   function queue(reason) {
-    const cleanReason = redactSecrets(String(reason || '消息已留存待发队列'))
+    const cleanReason = redactSecrets(String(reason || '消息已存入离线发件箱'))
     const queueId = store.queueRelay({ sourceBotId, targetType, targetId, title: safeTitle, message: body, hopCount: next })
     return { ok: false, status: 'queued_offline', reason: cleanReason, queueId, hopCount: next }
   }
@@ -97,7 +97,7 @@ export async function sendToTarget({
     console.warn('[Agy Bot] 普通会话传话端口异常', redactSecrets(JSON.stringify({
       sourceBotId: sourceBotId ?? null, targetId, code: error?.code ?? error?.name ?? 'Error'
     })))
-    return queue('无法确认宿主投递结果，消息已留存待发队列，请核实后再重发')
+    return queue('无法确认宿主投递结果，消息已存入离线发件箱，请核实后再重发')
   }
   if (outcome?.ok === true && (outcome.status === undefined || outcome.status === 'awakened')) {
     return {
@@ -114,5 +114,5 @@ export async function sendToTarget({
       reason: redactSecrets(String(outcome.reason || '宿主回执无法确认，未重复入队，请核实送达情况'))
     }
   }
-  return queue(outcome?.reason || '宿主拒绝投递，消息已留存待发队列')
+  return queue(outcome?.reason || '宿主拒绝投递，消息已存入离线发件箱')
 }

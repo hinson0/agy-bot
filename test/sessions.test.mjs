@@ -236,14 +236,14 @@ test('分身来信带来源与递增跳数，正文中嵌套的点名不会自�
   assert.equal(wb.listOutbox().length, 0)
 })
 
-test('普通会话离线待发队列重启可读，越界跳数不会新增待发项', async t => {
+test('普通会话离线发件箱重启可读，越界跳数不会新增记录', async t => {
   const { data, syncRoot, env, secret } = fixture(t)
   const wb = createWorkbench({ dataDir: data, syncRoot, env })
   const req = { sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message: '传话 token=' + secret }
   const queued = await wb.sendToTarget(req)
   assert.equal(queued.ok, false)
   assert.equal(queued.status, 'queued_offline')
-  assert.equal(queued.reason, '当前环境未注入 agentapi，无法直接唤醒普通会话，消息已留存待发队列')
+  assert.equal(queued.reason, '当前环境未注入 agentapi，无法直接唤醒普通会话，消息已存入离线发件箱')
   assert.equal((await wb.sendToTarget({ ...req, hopCount: 1 })).status, 'blocked_max_hops')
   await wb.close()
 
@@ -328,7 +328,7 @@ test('超长首条消息无法绕过内部会话隔离，列表和直接点名�
   } finally { await close() }
 })
 
-test('显式传话允许无日志会话，多目标分别回执，待发队列受鉴权且随来源分身清理', async t => {
+test('显式传话允许无日志会话，多目标分别回执，离线发件箱受鉴权且随来源分身清理', async t => {
   const { env, store } = fixture(t)
   const { origin, api, request, auth, close } = await serve(env)
   const path = '/bots/ci-bot/messages'

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkbench } from '../src/workbench/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
@@ -85,6 +85,7 @@ test('路径边界覆盖越界、绝对路径、受保护目录以及根、父�
   writeFileSync(target, '保持原样')
   symlinkSync(outside, join(home, 'link'), 'dir')
   symlinkSync(target, join(workspace, 'leaf'))
+  linkSync(target, join(workspace, 'hard'))
   symlinkSync(outside, join(workspace, 'parent'), 'dir')
   symlinkSync(dir, join(dir, 'ancestor'), 'dir')
   wb.updateBot(id, { defaultCwd: workspace })
@@ -98,9 +99,10 @@ test('路径边界覆盖越界、绝对路径、受保护目录以及根、父�
     'a\0b', 'a//b', 'link/真文件', '.git/config', 'node_modules/x', 'worker.lock', '.env', '']) deny('home', path)
   deny('other', 'SOUL.md')
   deny('workspace', 'leaf')
+  deny('workspace', 'hard')
   deny('workspace', 'parent/真文件')
   assert.throws(() => wb.listFiles(id, 'home', 'link'), /符号链接/)
-  for (const defaultCwd of ['', '.', '/', home, dataDir, join(workspace, 'parent'), join(dir, 'ancestor', 'outside')]) {
+  for (const defaultCwd of ['', '.', '/', home, dataDir, dir, homedir(), join(workspace, 'parent'), join(dir, 'ancestor', 'outside')]) {
     wb.updateBot(id, { defaultCwd })
     assert.equal(wb.listFiles(id).roots.length, 1)
     deny('workspace', '真文件')
@@ -180,6 +182,10 @@ test('配置必须先通过合法性和脱敏校验，变更后更新规则与�
     assert.throws(() => save(content), { status: 400 })
     assert.equal(text(target), original)
   }
+  for (const patch of [{ unreadCount: 100 }, { createdAt: '昨天' }, { updatedAt: '今天' }]) {
+    assert.throws(() => save(JSON.stringify({ ...JSON.parse(original), ...patch })), { status: 400, message: /只读/ })
+    assert.equal(text(target), original)
+  }
   const saved = save(JSON.stringify({ ...JSON.parse(original), name: '验证分身', permissionMode: 'workspace-write' }))
   assert.equal(saved.sync.ok, true)
   assert.equal(text(target), saved.content)
@@ -228,8 +234,8 @@ for (const hosted of [true, false]) {
     const Cookie = page.headers.get('set-cookie').split(';')[0]
     const session = { Cookie, 'X-Agy-Bot-Csrf': (await page.text()).match(/name="agy-bot-csrf" content="([^"]+)"/)[1] }
     const file = '/file?root=home&path=SOUL.md'
-    const request = (suffix, headers, content) => fetch(origin + '/api/bots/' + id + suffix, {
-      method: content === undefined ? 'GET' : 'PUT', headers, body: content === undefined ? undefined : JSON.stringify({ content })
+    const request = (suffix, headers, content, revision) => fetch(origin + '/api/bots/' + id + suffix, {
+      method: content === undefined ? 'GET' : 'PUT', headers, body: content === undefined ? undefined : JSON.stringify({ content, revision })
     })
     for (const suffix of ['/files', file]) {
       assert.equal((await request(suffix, {})).status, 401)
@@ -246,6 +252,13 @@ for (const hosted of [true, false]) {
       assert.equal(saved.status, 200)
       assert.equal(saved.headers.get('cache-control'), 'no-store, max-age=0')
       assert.equal((await saved.json()).content, '已保存')
+    }
+    const { revision } = await (await request(file, session)).json()
+    assert.equal((await request(file, session, '已保存', revision)).status, 200)
+    assert.equal((await request(file, session, '不能写', revision)).status, 409)
+    for (const invalid of [42, {}, null]) {
+      assert.equal((await request(file, session, '不能写', invalid)).status, 400)
+      assert.throws(() => wb.writeFile(id, 'home', 'SOUL.md', '不能写', invalid), { status: 400 })
     }
     const escaped = await request('/file?root=home&path=..%2F..%2FUSER.md', session, '越界')
     assert.equal(escaped.status, 403)
@@ -267,4 +280,18 @@ test('配置读取和格式化后的最终文件也受体积限制，失败不�
   assert.equal(text(plans), original)
   writeFileSync(config, 'a'.repeat(limit + 1))
   assert.throws(() => wb.readFile(id, 'home', 'bot.json'), { status: 413 })
+})
+
+test('普通文件读取拒绝凭据，写入时不覆盖或泄露原文', t => {
+  const { wb, workspace } = fixture(t)
+  wb.updateBot(id, { defaultCwd: workspace })
+  const target = join(workspace, 'notes.txt')
+  const marker = randomUUID()
+  writeFileSync(target, 'token=' + marker)
+  assert.throws(() => wb.readFile(id, 'workspace', 'notes.txt'), error =>
+    error.status === 403 && !error.message.includes(marker))
+  writeFileSync(target, '原文')
+  assert.throws(() => wb.writeFile(id, 'workspace', 'notes.txt', 'password=' + marker), error =>
+    error.status === 400 && !error.message.includes(marker))
+  assert.equal(text(target), '原文')
 })

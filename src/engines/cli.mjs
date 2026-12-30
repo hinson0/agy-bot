@@ -153,7 +153,7 @@ export function createProcessRegistry() {
   async function output(spec, args, options) {
     const lines = []
     const code = await execute(spec, args, options, undefined, line => lines.push(line))
-    if (code !== 0) throw new Error('无法读取引擎信息，请检查版本和网络连接')
+    if (code !== 0) throw Object.assign(new Error('无法读取引擎信息，请检查版本和网络连接'), { code })
     return lines.join('\n')
   }
 

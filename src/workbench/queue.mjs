@@ -1,4 +1,4 @@
-import { check } from '../store/files.mjs'
+import { check, errorCode, redactSecrets } from '../store/files.mjs'
 import { queuedMessage } from '../sessions/index.mjs'
 
 // 每个分身最多有一条消息正在交接。异步传话或加塞期间，其他项仍可入队、编辑和移除。
@@ -36,6 +36,8 @@ export function createQueueCoordinator({ store, eventHub, busy, deliver, assertO
   function editQueuedMessage(botId, id, patch) {
     const previous = editable(botId, id)
     check(patch && typeof patch === 'object' && !Array.isArray(patch), '请提供待发消息')
+    check(patch.updatedAt === undefined || typeof patch.updatedAt === 'string', '请提供有效的消息版本')
+    check(patch.updatedAt === undefined || patch.updatedAt === previous.updatedAt, '待发消息已被修改，请刷新后重试', 409)
     const body = queuedMessage({ ...previous, ...patch, hopCount: previous.hopCount }, botId)
     const item = queue.edit(botId, previous, body)
     resume(botId)
@@ -66,10 +68,10 @@ export function createQueueCoordinator({ store, eventHub, busy, deliver, assertO
       return message
     }
     try {
-      return await deliver(store.getBot(botId), { ...item, stream: true }, acceptMessage, steer)
+      return await deliver(store.getBot(botId), item, acceptMessage, steer)
     } finally {
       handingOff.delete(botId)
-      if (accepted) resume(botId)
+      if (!stopped && (accepted || (steer && queue.first(botId)?.id !== item.id))) resume(botId)
     }
   }
 
@@ -81,9 +83,11 @@ export function createQueueCoordinator({ store, eventHub, busy, deliver, assertO
       try {
         const item = queue.first(botId)
         if (item) await dispatch(botId, item)
-      } catch {
+      } catch (error) {
         // 引用失效或配置有误时保留未交接的消息，允许用户修正后继续。
-        if (!stopped) notify(botId, '待发消息未能发送，请检查引用和分身设置')
+        const reason = error?.status ? redactSecrets(error.message) : '待发消息未能发送，请检查引用和分身设置'
+        console.warn('[Agy Bot] 待发消息未能发送', botId, errorCode(error), reason)
+        if (!stopped) notify(botId, reason)
       }
     }))
   }

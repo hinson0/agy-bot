@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store/index.mjs'
 import { cliDriver, createEngineRuntime } from '../src/engines/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
+import { createWorkbench } from '../src/workbench/index.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 
 // 桩只记录隔离目录内的合成输入与参数，绝不转发到真实引擎。
@@ -338,8 +339,9 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     assert.equal((await modify('DELETE', { Cookie })).status, 401)
     assert.equal((await modify('PATCH', { ...headers, Origin: 'https://example.org' }, {})).status, 403)
     const edited = await (await modify('PATCH', { Cookie, 'X-Agy-Bot-Csrf': csrf }, {
-      content: '改后', mentions: [{ type: 'session', id: 'session-1', mode: 'read' }]
+      content: '改后', updatedAt: queued.item.updatedAt, mentions: [{ type: 'session', id: 'session-1', mode: 'read' }]
     })).json()
+    assert.equal((await modify('PATCH', headers, { content: '过期', updatedAt: queued.item.updatedAt })).status, 409)
     assert.equal(edited.item.id, queued.item.id)
     assert.equal(edited.item.seq, queued.item.seq)
     assert.equal(edited.item.createdAt, queued.item.createdAt)
@@ -423,7 +425,9 @@ test('两个独立 EngineRuntime 实例的同名分身互不干扰，按分身�
 
 test('模型目录失败保留可用状态，驱动拒绝原型属性，异常诊断只保留脱敏尾部', async t => {
   const { env, bot, store, runtime } = fixture(t)
+  const warnings = t.mock.method(console, 'warn', () => {})
   const catalog = await runtime.probeEngines({ ...env, NO_MODELS: '1' })
+  assert.ok(warnings.mock.calls.some(call => call.arguments.includes('codex') && /模型目录/.test(call.arguments[0])))
   const item = catalog.find(driver => driver.id === 'codex')
   assert.equal(item.available, true)
   assert.match(item.diagnostic, /模型目录/)
@@ -800,4 +804,139 @@ else if (args[0] === 'app-server') {
   const pid = Number(readFileSync(join(dir, 'failed-pid')))
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
   assert.deepEqual(store.messages(bot.id).map(m => m.content), ['兼容测试', '兼容执行完成'])
+})
+
+function rpcDriver(t, mode) {
+  const { runtime, env, dir } = fixture(t)
+  const driver = runtime.getDriver('codex')
+  const ready = Promise.withResolvers()
+  const completed = t.mock.fn()
+  const runId = randomUUID()
+  const marker = randomUUID()
+  writeFileSync(join(dir, 'codex.mjs'), `#!/usr/bin/env node
+import { createInterface } from 'node:readline'
+import { writeFileSync } from 'node:fs'
+const mode = ${JSON.stringify(mode)}
+const error = { code: -32000, message: '权限不足 token=' + ${JSON.stringify(marker)} }
+const args = process.argv.slice(2)
+if (args.includes('--help')) { console.log('--listen stdio://'); process.exit() }
+if (args[0] !== 'app-server') { writeFileSync('unexpected-exec', '1'); process.exit(2) }
+const send = value => console.log(JSON.stringify(value))
+const threadId = 'thread', turnId = 'turn'
+function finish(status = 'completed') {
+  send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status, error: status === 'failed' ? error : null } } })
+}
+for await (const line of createInterface({input:process.stdin})) {
+  const msg = JSON.parse(line)
+  const {id, method} = msg
+  if (method === 'initialize') {
+    if (mode === 'timeout') continue
+    if (mode === 'invalid') { console.log('null'); continue }
+    send({ id, result: {} })
+  }
+  if (method === 'thread/start') send({id, result:{thread:{id:threadId}}})
+  if (method === 'turn/start') {
+    if (mode === 'crash') process.exit(3)
+    if (mode === 'rpc') { send({ id, error }); continue }
+    send({id,result:{turn:{id:turnId}}})
+    if (mode === 'failed') { finish('failed'); continue }
+    send({id:'server-request',method:'approval',params:{}})
+  }
+  if (id === 'server-request') {
+    if (msg.error?.code !== -32601) process.exit(4)
+    send({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'r',delta:'已拒绝请求'}})
+  }
+  if (method === 'turn/steer') {
+    if (mode === 'exit') process.exit(5)
+    if (mode === 'cancel' && msg.params.input[0].text === '取消') continue
+    if (mode === 'reject') send({id,error})
+    else send({id,result:{turnId}})
+    finish()
+  }
+}
+`, { mode: 0o700 })
+  const run = driver.runTurn({ runId, env, cwd: dir, signal: AbortSignal.timeout(20000), permissionMode: 'read-only',
+    input: '测试', onDelta: ready.resolve, onTurnComplete: completed })
+  return { run, ready: ready.promise, completed, marker, dir,
+    steer: (content, signal) => driver.steerTurn(runId, { content, signal }) }
+}
+
+test('Codex 拒绝服务端请求，加塞 RPC 错误脱敏告警，不传 signal 也返回明确布尔值', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { run, ready, completed, marker, steer } = rpcDriver(t, 'reject')
+  assert.equal(await ready, '已拒绝请求')
+  assert.equal(await steer('加塞'), false)
+  assert.equal((await run).text, '已拒绝请求')
+  assert.equal(completed.mock.callCount(), 1)
+  const logs = JSON.stringify(warn.mock.calls.map(c => c.arguments))
+  assert.match(logs, /turn\/steer/)
+  assert.match(logs, /-32000/)
+  assert.ok(!logs.includes(marker))
+})
+
+test('Codex 握手协议错误以及提交后的异常均不重发，保留脱敏 RPC 与回合错误', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  for (const mode of ['invalid', 'crash', 'rpc', 'failed']) {
+    const { run, completed, marker, dir } = rpcDriver(t, mode)
+    await assert.rejects(run, error => {
+      if (mode === 'rpc' || mode === 'failed') {
+        assert.match(error.message, /权限不足/)
+        assert.equal(error.code, -32000)
+        assert.ok(!error.message.includes(marker))
+      }
+      return true
+    })
+    assert.throws(() => readFileSync(join(dir, 'unexpected-exec')), { code: 'ENOENT' })
+    assert.equal(completed.mock.callCount(), 0)
+    assert.ok(!JSON.stringify(warn.mock.calls.map(c => c.arguments)).includes(marker))
+  }
+  assert.ok(warn.mock.callCount())
+})
+
+test('Codex 加塞挂起时进程退出或请求中止均返回 false，未退出的会话可再次加塞', { timeout: 5000 }, async t => {
+  t.mock.method(console, 'warn', () => {})
+  const ended = rpcDriver(t, 'exit')
+  await ended.ready
+  await Promise.all([assert.rejects(ended.run), ended.steer('加塞', AbortSignal.timeout(2000)).then(ok => assert.equal(ok, false))])
+  assert.equal(await ended.steer('结束后'), false)
+  const active = rpcDriver(t, 'cancel')
+  await active.ready
+  const controller = new AbortController()
+  const pending = active.steer('取消', controller.signal)
+  await new Promise(resolve => setImmediate(resolve))
+  controller.abort()
+  assert.equal(await pending, false)
+  assert.equal(await active.steer('继续'), true)
+  await active.run
+})
+
+test('Codex 握手 15 秒超时明确失败并回收进程，不改用兼容命令', { timeout: 23000 }, async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { run, dir, completed } = rpcDriver(t, 'timeout')
+  await assert.rejects(run, /握手超时/)
+  assert.equal(completed.mock.callCount(), 0)
+  assert.ok(warn.mock.callCount())
+  assert.throws(() => readFileSync(join(dir, 'unexpected-exec')), { code: 'ENOENT' })
+})
+
+test('关闭工作台会回收正在整理的 CLI 桩进程及临时目录', { timeout: 7500 }, async t => {
+  const { env, dir, bot, record } = fixture(t)
+  const wb = createWorkbench({ env })
+  t.after(() => wb.close())
+  const warn = t.mock.method(console, 'warn', () => {})
+  await wb.postMessage(bot.id, { content: '等待关闭' })
+  const pending = wb.runTidyUp(bot.id)
+  const interrupted = assert.rejects(pending, { name: 'AbortError' })
+  for (let i = 0; i < 100 && !existsSync(join(dir, 'agy.mjs.json')); i++) {
+    await new Promise(resolve => setTimeout(resolve, 30))
+  }
+  const { internal, cwd, pid, args } = record('agy')
+  assert.equal(internal, '1')
+  assert.ok(args.includes('--sandbox'))
+  assert.notEqual(cwd, dir)
+  await wb.close()
+  await interrupted
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal(existsSync(cwd), false)
+  assert.ok(warn.mock.calls.some(call => call.arguments.includes(bot.id) && call.arguments.includes('agy')))
 })

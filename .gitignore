@@ -5,6 +5,7 @@ node_modules/
 *.sqlite
 *.sqlite-*
 .scratch/
-.smart/session-logs/
+.smart/
 /rules/bot-*.md
 /agents/bot-*.md
+.impeccable/

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createEventHub } from '../src/workbench/event-hub.mjs'
 import { createWorkbench } from '../src/workbench/index.mjs'
 import { createEngineRuntime } from '../src/engines/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
@@ -593,11 +594,12 @@ test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，�
     if (event.type === 'routine') ciEvents.push(event)
     if (event.type === 'receipt') receipts.push(event)
   })
-  wb.subscribe('review', event => { if (event.type === 'routine') reviewEvents.push(event) })
+  wb.subscribe('review', event => reviewEvents.push(event))
   wb.schedules('ci-bot', [{ id: 'daily', name: '日检', enabled: true, cron: '* * * * *', timezone: 'UTC', prompt: '检' }])
   await wb.runScheduleNow('ci-bot', 'daily')
   assert.ok(ciEvents.some(e => e.botId === 'ci-bot' && e.run?.scheduleId === 'daily'))
-  assert.ok(reviewEvents.some(e => e.botId === 'ci-bot' && e.unreadCount === 1 && e.run === undefined))
+  assert.ok(reviewEvents.some(e => e.type === 'bot-state' && e.botId === 'ci-bot' && e.unreadCount === 1))
+  assert.ok(reviewEvents.every(e => e.type !== 'routine' && !e.run))
   assert.ok(warn.mock.callCount() >= 1)
 
   // postMessage 纯传话通过订阅发出 receipt 事件
@@ -703,4 +705,22 @@ test('多并发活跃回合、在途 HostSessionPort 投递与端口契约 fail-
   assert.deepEqual([...started].sort(), ['bot-b', 'ci-bot'])
   assert.deepEqual([...aborted].sort(), ['bot-b', 'ci-bot'])
   assert.equal(bypassed, false)
+})
+
+test('事件中心拒绝未知事件与空分身标识，配置损坏不阻断结束通知', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const bot = { id: 'test', unreadCount: 0 }
+  const store = {
+    getBot: () => bot, listBots: () => [bot], messages: () => [], queue: { list: () => [] }
+  }
+  const hub = createEventHub({ store, engine: { currentTurn() {} }, tidyStatus: () => ({}) })
+  const received = []
+  hub.subscribe(bot.id, event => received.push(event))
+  for (const event of [{ type: 'unknown', botId: bot.id }, { type: 'done' }, { type: 'done', botId: ' ' }]) {
+    assert.throws(() => hub.emit(event), { status: 400 })
+  }
+  store.getBot = () => { throw new SyntaxError('分身配置损坏') }
+  hub.emit({ type: 'done', botId: bot.id })
+  assert.deepEqual(received, [{ type: 'done', botId: bot.id }])
+  assert.equal(warn.mock.callCount(), 1)
 })
