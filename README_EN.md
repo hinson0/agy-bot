@@ -15,12 +15,12 @@ You need **Node.js 24+** and a signed-in local `agy` CLI. To use Codex, install 
 ## First run
 
 1. Enable the plugin and open **Agy Bot** in the auxiliary pane or sidebar. Both views share the same data. On first launch, the plugin creates a read-only example bot named 巡检助手.
-2. Click the engine name at the bottom left of the composer to choose the engine, model, reasoning effort and permissions. Switching engines resets the model and effort to their defaults and permissions to read-only.
-3. Open bot settings at the top right. Save a default working directory or leave it blank to use the bot's own `workspace/`. Wide views remember whether the panel was open. Narrow views put the bot switcher in the top bar and start with settings closed.
+2. Click the engine and permission controls at the bottom right of the composer to choose the engine (with vertical filtering), model, reasoning effort, and directory permissions; the bottom left provides quick `@` mention and skill shortcuts. Switching engines resets the model and effort to their defaults and permissions to read-only.
+3. Open bot details at the top right (or press **⌘/Ctrl + ⇧ + I**) to pick from 100 vector mascot avatars (10 categories, search, randomize, and 10 colors) and set a default working directory (leave blank to use the bot's own `workspace/`). Wide views allow collapsing the left rail and remember the right panel state; narrow views switch bots from the top bar and start with the drawer closed. Press **⌘/Ctrl + K** anytime to search and switch bots.
 4. Define responsibilities and limits under 人设 (Persona), save facts under 记忆 (Memory), and create and mount skills under 技能 (Skills). All bots share the global user profile.
 5. Press Enter to send or Shift + Enter for a new line. Use 停止 (Stop) to interrupt a turn. Changing the engine or working directory switches the external session.
 
-A pulse indicates a running bot. When a chat or relay reply finishes with no visible workspace viewing that bot, the bot list shows an unread count. Opening the conversation clears the count.
+Idle bots show no status dot; a pulse appears only while running. When a chat or relay reply finishes with no visible workspace viewing that bot, the bot list shows an unread count, which clears automatically when you open that conversation.
 
 | Action | Result |
 | --- | --- |
@@ -96,7 +96,7 @@ The bottom of the left rail displays the current plugin version (and mirrors a c
 
 Synced subagents set `commandExecutionPolicy` according to the bot's permissions. The mappings are `read-only` → `off`, `workspace-write` → `sandbox` and `full-access` → `auto`. The workspace sets `AGY_BOT_INTERNAL=1` for engine subprocesses so the hook skips guest replies and leaves reminders pending. Leave this variable unset for regular chats.
 
-Use `GET /api/bots/:botId/queue` to list pending messages, `PATCH` or `DELETE /api/bots/:botId/queue/:id` to edit or remove a message, and `POST /api/bots/:botId/queue/:id/steer` to prioritize one. The bot's event stream includes the list in `queue` events and reconnection snapshots.
+Use `GET /api/bots/:botId/queue` to list pending messages, `PATCH` or `DELETE /api/bots/:botId/queue/:id` to edit or remove a message, and `POST /api/bots/:botId/queue/:id/steer` to prioritize one. Each workspace reuses a single focus-switchable SSE stream (`GET /api/stream` with `PUT /api/stream/focus` and `POST /api/stream/close`, capped at 3 active connections with FIFO eviction) to deliver turn deltas, `queue` updates, cross-bot unread summaries, and global `plugin-update` events.
 
 Use `GET /api/outbox` to inspect offline relays and `DELETE /api/outbox/:id` to remove one. Deleting a bot also clears its associated entries. If the host exits successfully but returns an unreadable receipt, verify delivery before retrying. The plugin does not queue a duplicate.
 
