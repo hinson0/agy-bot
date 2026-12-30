@@ -8,218 +8,338 @@
   <link rel="icon" href="/assets/logo.svg?v={{version}}">
   {{sdk}}
   <link rel="stylesheet" href="/app.css?v={{version}}">
+  <script src="/mascots.js?v={{version}}" defer></script>
   <script src="/bot-files.js?v={{version}}" defer></script>
   <script src="/app.js?v={{version}}" defer></script>
 </head>
 <body>
-  <nav id="rail" aria-label="分身通讯录">
-    <header><img src="/assets/logo.svg?v={{version}}" alt="" width="30" height="30"> Agy Bot</header>
-    <div class="row"><strong>常驻分身</strong><button class="new icon" title="新建分身" aria-label="新建分身">＋</button></div>
-    <div id="contacts"></div>
-    <button class="profile">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-      全局用户档案
-    </button>
-  </nav>
-  <main>
-    <header>
-      <div class="row">
-        <span id="activeTurn" class="pulse" role="img" aria-label="运行中" hidden></span>
-        <strong id="current"></strong>
-        <select id="picker" aria-label="切换分身"></select>
-        <div id="canvasTabs" role="tablist" aria-label="主画布">
-          <button id="chatTab" role="tab" aria-selected="true" aria-controls="chatPane">对话</button>
-        </div>
-        <button type="button" id="unread" title="标为已读" hidden></button>
-        <span class="badge" id="otherUnread" title="其他分身的未读回复" hidden></span>
-        <button class="new icon compact" aria-label="新建分身">＋</button>
-        <button id="open" class="icon" aria-label="分身设置" aria-controls="drawer" aria-expanded="false" title="分身设置">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
-        </button>
+  <div id="appShell" class="app-shell">
+    <nav id="rail" class="rail" aria-label="分身通讯录">
+      <div class="rail-head">
+        <span class="rail-brand">
+          <img src="/assets/logo.svg?v={{version}}" alt="" width="20" height="20">
+          <span>Agy Bot</span>
+        </span>
+        <button type="button" id="railNewBtn" class="icon-btn new" title="新建分身" aria-label="新建分身"></button>
       </div>
-      <small id="syncWarning" role="alert" hidden></small>
-    </header>
-    <div id="chatPane" role="tabpanel" aria-labelledby="chatTab">
-    <section id="history" aria-label="对话记录">
-      <div id="empty">
-        <svg class="portrait" viewBox="0 0 156 116" aria-hidden="true">
-          <ellipse cx="78" cy="99" rx="35" ry="4" fill="currentColor" opacity=".1"/>
-          <path d="M77 32V19M42 52q-11 0-11 12t11 12m72-24q11 0 11 12t-11 12" stroke="currentColor" stroke-width="5" fill="none"/>
-          <circle cx="77" cy="16" r="6" fill="currentColor"/>
-          <rect x="39" y="30" width="78" height="60" rx="24" fill="var(--tint)" stroke="currentColor" stroke-width="3"/>
-          <rect x="49" y="43" width="58" height="33" rx="16" fill="currentColor"/>
-          <path d="M67 56v7m22-7v7" stroke="var(--bg)" stroke-width="5" stroke-linecap="round"/>
-          <path d="M123 9q1 11 12 12-11 1-12 12-1-11-12-12 11-1 12-12M23 25q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8" fill="currentColor"/>
-          <circle cx="108" cy="78" r="14" fill="#a2eedb" fill-opacity=".87" stroke="#255f63" stroke-width="3"/>
-          <path d="m118 89 10 10" stroke="#255f63" stroke-width="6" stroke-linecap="round"/>
-        </svg>
-        <h1></h1>
-        <p></p>
-        <button id="first" class="primary new">新建分身</button>
+      <div class="rail-search-wrap">
+        <label class="rail-search">
+          <span class="search-icon" aria-hidden="true"></span>
+          <input id="railSearch" type="search" aria-label="筛选分身" placeholder="筛选分身…">
+        </label>
       </div>
-      <div id="messages" role="log"></div>
-    </section>
-    <footer>
-      <section id="queueTray" aria-label="待发队列" hidden>
-        <small id="queueCount" aria-live="polite"></small>
-        <ol id="queueItems"></ol>
-      </section>
-      <form id="composer" hidden>
-        <div id="targets" role="listbox" aria-label="选择引用目标" hidden></div>
-        <div id="mentions" aria-label="引用目标" hidden></div>
-        <small id="relayHint" hidden></small>
-        <textarea name="content" aria-label="消息" placeholder="写一条消息，输入 @ 引用分身或会话…" rows="2"
-          aria-autocomplete="list" aria-controls="targets" required></textarea>
-        <small id="diagnostic" role="status"></small>
-        <div class="row">
-          <button type="button" id="runtimeToggle" aria-label="运行设置" aria-controls="runtime" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m5 0h6M4 17h8m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
-            <span></span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <fieldset id="runtime" class="engine-fields" aria-label="运行设置" hidden></fieldset>
-          <small id="progress" role="status">连接中…</small>
-          <button type="button" id="stop" hidden>停止</button>
-          <button id="send" class="primary icon" title="发送消息" aria-label="发送消息" disabled>
-            <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
-          </button>
-        </div>
-      </form>
-    </footer>
-    </div>
-    <section id="filePane" role="tabpanel" hidden>
-      <div class="row">
-        <small id="filePath"></small>
-        <button id="saveFile" class="primary" title="保存（⌘ / Ctrl + S）" disabled>保存</button>
+      <div class="rail-section-title">常驻分身</div>
+      <div id="contacts" class="rail-list" role="region" aria-label="常驻分身列表"></div>
+      <div class="rail-foot">
+        <button type="button" id="profileBtn" class="rail-foot-btn profile"></button>
       </div>
-      <div id="fileBuffer"></div>
-      <small id="fileStatus" role="status"></small>
-    </section>
-  </main>
-  <div id="shade" hidden></div>
-  <aside id="drawer" aria-label="分身设置" inert>
-    <header>
-      <div id="panelTabs" role="tablist" aria-label="分身设置">
-        <button role="tab" id="detailTab" aria-controls="detailPanel" aria-selected="true">详情</button>
-        <button role="tab" id="filesTab" aria-controls="filesPanel" aria-selected="false" tabindex="-1">文件</button>
-      </div>
-      <button class="icon" id="close" aria-label="关闭设置">×</button>
-    </header>
-    <div id="detailPanel" role="tabpanel" aria-labelledby="detailTab">
-    <button class="compact profile">全局用户档案</button>
-    <div id="settings">
-      <div id="tabs">
-        <button data-tab="persona" aria-pressed="true">人设</button>
-        <button data-tab="memory">记忆</button>
-        <button data-tab="skills">技能</button>
-        <button data-tab="routines">定时</button>
-      </div>
-      <section id="persona">
-        <form id="soul">
-          <label>人设与禁区<textarea name="soul" rows="9" placeholder="职责、沟通风格和禁止执行的操作"></textarea></label>
-          <button class="primary">保存人设</button>
-        </form>
-      </section>
-      <section id="memory" hidden>
-        <fieldset id="tidyUp" aria-label="记忆整理">
-          <label class="row"><strong>自动整理记忆</strong><input id="tidyOn" type="checkbox" role="switch"></label>
-          <div class="tidy-schedule">
-            <label>周期<select id="tidyEvery"><option value="night">每晚</option><option value="week">每周一</option></select></label>
-            <label>本地时间<input id="tidyAt" type="time" required></label>
+    </nav>
+
+    <div class="canvas-wrap">
+      <main id="chatCard" class="canvas-card">
+        <header class="chat-head">
+          <div class="head-group head-left">
+            <button type="button" id="toggleRailBtn" class="icon-btn" title="显示或隐藏左栏" aria-label="显示或隐藏左栏" aria-expanded="true"></button>
+            <label class="pill switcher-pill">
+              <span id="switcherAvatar"></span>
+              <select id="picker" aria-label="切换分身"></select>
+            </label>
+            <button type="button" id="compactSwitcherBtn" class="icon-btn compact-only" title="搜索分身 (⌘K)" aria-label="搜索分身"></button>
+            <span id="otherUnread" class="unread-count" title="其他分身的未读回复" hidden></span>
           </div>
-          <div class="row">
-            <small id="tidyStatus" role="status"></small>
-            <button id="tidyNow" type="button">立即整理</button>
+          <div class="head-center">
+            <button type="button" id="identityPill" class="head-identity-pill" title="打开分身详情 (⌘⇧I)" aria-expanded="false" hidden></button>
+            <span id="activeTurn" class="status-dot pulse" role="img" aria-label="运行中" hidden></span>
+            <button type="button" id="unreadBtn" class="pill unread-pill" title="标为已读" hidden></button>
           </div>
-        </fieldset>
-        <div class="row"><strong>私有记忆</strong><button id="editDoc">编辑全文</button></div>
-        <input type="search" id="query" aria-label="检索记忆" placeholder="检索记忆…">
-        <div id="results"></div>
-        <form id="note">
-          <textarea name="content" rows="3" aria-label="新记忆" placeholder="记下一条长期事实…" required></textarea>
-          <button class="primary">添加记忆</button>
-        </form>
-      </section>
-      <section id="skills" hidden>
-        <strong>专属技能</strong>
-        <div id="mounts"></div>
-        <form id="skill">
-          <label>技能标识<input name="name" placeholder="check-build" required></label>
-          <label>技能说明<textarea name="content" rows="5" placeholder="写入 SKILL.md 的检查步骤" required></textarea></label>
-          <button class="primary">创建技能</button>
-        </form>
-      </section>
-      <section id="routines" hidden>
-        <div class="row"><strong>定时巡检</strong><button class="primary" id="addPlan">＋ 新建计划</button></div>
-        <p>工作台后台服务运行时按计划检查。前置检查未触发时，不调用模型。</p>
-        <div id="items"></div>
-      </section>
-      <form id="config">
-        <label>默认工作目录<input name="defaultCwd" placeholder="留空使用分身专属工作目录"></label>
-        <details>
-          <summary>分身资料</summary>
-          <label>名称<input name="name" required></label>
-          <label>职责<input name="role"></label>
-        </details>
-        <button>保存设置</button>
-      </form>
-      <div class="row danger"><strong>危险操作</strong><button id="deleteBot">删除分身</button></div>
+          <div id="canvasTabs" role="tablist" aria-label="主画布">
+            <button id="chatTab" role="tab" aria-selected="true" aria-controls="chatPane">对话</button>
+          </div>
+          <div class="head-group head-right">
+            <button type="button" id="compactNewBtn" class="icon-btn compact-only new" title="新建分身" aria-label="新建分身"></button>
+            <button type="button" id="compactProfileBtn" class="icon-btn compact-only profile" title="全局用户档案" aria-label="全局用户档案"></button>
+            <button type="button" id="toggleDrawerBtn" class="icon-btn" title="分身详情 (⌘⇧I)" aria-label="分身详情" aria-controls="drawer" aria-expanded="false"></button>
+          </div>
+        </header>
+
+        <div id="alertStrip" class="alert-strip" hidden>
+          <small id="syncWarning" class="alert-item danger" role="alert" hidden></small>
+          <small id="diagnostic" class="alert-item warn" role="status" hidden></small>
+        </div>
+
+        <div id="chatPane" role="tabpanel" aria-labelledby="chatTab">
+          <section id="history" class="chat-scroll" aria-label="对话记录">
+            <div class="lane">
+              <div id="empty" class="welcome"></div>
+              <div id="messages" role="log" aria-live="polite"></div>
+            </div>
+          </section>
+
+          <footer class="composer-wrap">
+            <div class="lane">
+              <section id="queueTray" aria-label="待发队列" hidden>
+                <small id="queueCount" aria-live="polite"></small>
+                <ol id="queueItems"></ol>
+              </section>
+              <form id="composer" class="composer" hidden>
+                <div id="targets" class="popover popover-left target-list" role="listbox" aria-label="选择引用目标" hidden></div>
+                <div id="runtime" class="popover popover-right runtime-popover" role="dialog" aria-label="选择 Provider、模型与思考档位" hidden></div>
+                <div id="permPopover" class="popover popover-perm" role="dialog" aria-label="选择权限档位" hidden></div>
+
+                <div id="mentions" class="mention-row" aria-label="已引用目标" hidden></div>
+                <small id="relayHint" class="relay-hint" hidden></small>
+
+                <textarea id="composerInput" name="content" rows="2" aria-label="消息"
+                  placeholder="发消息，输入 @ 引用分身或会话…"
+                  aria-autocomplete="list" aria-controls="targets" required></textarea>
+
+                <div class="composer-bar">
+                  <div class="composer-tools">
+                    <button type="button" id="atTriggerBtn" class="pill sm pill-muted" title="引用分身或会话"></button>
+                    <button type="button" id="skillsQuickBtn" class="pill sm pill-muted" title="查看并挂载专属技能"></button>
+                    <small id="progress" class="composer-status" role="status">连接中…</small>
+                  </div>
+                  <div class="composer-tools composer-right">
+                    <button type="button" id="runtimeBtn" aria-controls="runtime" class="pill sm runtime-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                    <button type="button" id="permBtn" class="pill sm pill-muted perm-trigger" aria-haspopup="dialog" aria-expanded="false"></button>
+                    <button type="button" id="stop" class="send-circle stop" title="停止生成" aria-label="停止生成" hidden></button>
+                    <button type="submit" id="send" class="send-circle" title="发送消息" aria-label="发送消息" disabled></button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </footer>
+        </div>
+        <section id="filePane" role="tabpanel" hidden>
+          <div class="section-row">
+            <small id="filePath"></small>
+            <button id="saveFile" class="pill primary sm" title="保存（⌘ / Ctrl + S）" disabled>保存</button>
+          </div>
+          <div id="fileBuffer"></div>
+          <small id="fileStatus" role="status"></small>
+        </section>
+      </main>
     </div>
-    </div>
-    <section id="filesPanel" role="tabpanel" aria-labelledby="filesTab" hidden>
-      <div class="row">
-        <strong>目录</strong>
-        <button id="refreshFiles" class="icon" aria-label="刷新目录树" title="刷新目录树">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></svg>
-        </button>
+
+    <div id="shade" class="shade" hidden></div>
+
+    <aside id="drawer" class="side-panel" aria-label="分身详情" inert hidden>
+      <div class="side-head">
+        <div id="panelTabs" class="seg-bar" role="tablist" aria-label="分身面板">
+          <button class="seg-btn" role="tab" id="detailTab" aria-controls="detailPanel" aria-selected="true">详情</button>
+          <button class="seg-btn" role="tab" id="filesTab" aria-controls="filesPanel" aria-selected="false" tabindex="-1">文件</button>
+        </div>
+        <button type="button" id="closeDrawerBtn" class="icon-btn" title="关闭详情" aria-label="关闭分身详情"></button>
       </div>
-      <div id="fileTree"></div>
-    </section>
-  </aside>
+      <div id="detailPanel" class="side-body" role="tabpanel" aria-labelledby="detailTab">
+        <div class="drawer-identity">
+          <button type="button" id="drawerAvatarBtn" class="drawer-avatar-btn" title="点击切换头像造型与配色" aria-expanded="false"></button>
+          <div id="drawerName" class="drawer-name"></div>
+          <div id="drawerSubtitle" class="drawer-subtitle"></div>
+          <div id="lookPicker" class="look-picker" hidden></div>
+        </div>
+
+        <div id="tabs" class="seg-bar four" role="tablist" aria-label="分身配置分类">
+          <button type="button" class="seg-btn" role="tab" data-tab="persona" aria-selected="true" aria-pressed="true">人设</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="memory" aria-selected="false" aria-pressed="false">记忆</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="skills" aria-selected="false" aria-pressed="false">技能</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="routines" aria-selected="false" aria-pressed="false">定时</button>
+        </div>
+
+        <section id="persona" class="drawer-section" role="tabpanel">
+          <form id="personaForm" class="stack">
+            <div>
+              <label class="field-label" for="personaName">名称</label>
+              <input id="personaName" class="input" name="name" required>
+            </div>
+            <div>
+              <label class="field-label" for="personaRole">一句话职责（列表副标题）</label>
+              <input id="personaRole" class="input" name="role" placeholder="例如：每日汇总大模型与开源动态">
+            </div>
+            <div>
+              <label class="field-label" for="personaCwd">默认工作目录</label>
+              <input id="personaCwd" class="input" name="defaultCwd" placeholder="留空使用分身专属沙箱">
+            </div>
+            <div>
+              <label class="field-label" for="personaSoul">人设与禁区（SOUL.md）</label>
+              <textarea id="personaSoul" class="textarea" name="soul" rows="7" placeholder="职责、沟通风格和禁止执行的操作"></textarea>
+            </div>
+            <div class="form-foot">
+              <button type="submit" class="pill primary">保存人设</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="memory" class="drawer-section" role="tabpanel" hidden>
+          <fieldset id="tidyUp" class="stack-sm" aria-label="记忆整理">
+            <label class="section-row"><strong>自动整理记忆</strong><input id="tidyOn" type="checkbox" role="switch"></label>
+            <div class="tidy-schedule">
+              <label><span class="field-label">周期</span><select id="tidyEvery" class="select"><option value="night">每晚</option><option value="week">每周一</option></select></label>
+              <label><span class="field-label">本地时间</span><input id="tidyAt" type="time" class="input" required></label>
+            </div>
+            <div class="section-row">
+              <small id="tidyStatus" role="status"></small>
+              <button id="tidyNow" class="pill sm" type="button">立即整理</button>
+            </div>
+          </fieldset>
+          <div class="section-row">
+            <span class="section-label">私有记忆</span>
+            <button type="button" id="editDoc" class="pill sm">编辑全文</button>
+          </div>
+          <input type="search" id="query" class="input" aria-label="检索记忆" placeholder="检索记忆…">
+          <div id="results" class="inset-group"></div>
+          <form id="note" class="stack-sm">
+            <textarea name="content" class="textarea" rows="3" aria-label="新记忆" placeholder="记下一条长期事实…" required></textarea>
+            <div class="form-foot">
+              <button type="submit" class="pill primary sm">添加记忆</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="skills" class="drawer-section" role="tabpanel" hidden>
+          <div class="section-row">
+            <span class="section-label">专属技能</span>
+          </div>
+          <div id="mounts" class="inset-group"></div>
+          <details id="skillCreateBox" class="disclosure">
+            <summary>创建新技能</summary>
+            <form id="skill" class="stack-sm">
+              <div>
+                <label class="field-label" for="skillName">技能标识</label>
+                <input id="skillName" class="input" name="name" placeholder="check-build" required>
+              </div>
+              <div>
+                <label class="field-label" for="skillContent">技能说明（SKILL.md）</label>
+                <textarea id="skillContent" class="textarea" name="content" rows="5" placeholder="写入检查步骤与输出规范" required></textarea>
+              </div>
+              <div class="form-foot">
+                <button type="submit" class="pill primary sm">创建技能</button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <section id="routines" class="drawer-section" role="tabpanel" hidden>
+          <div class="section-row">
+            <span class="section-label">定时巡检</span>
+            <button type="button" id="addPlan" class="pill primary sm">＋ 新建计划</button>
+          </div>
+          <p class="helper-text">工作台后台服务运行时按计划检查。前置检查未触发时，不消耗模型额度。</p>
+          <div id="items" class="stack-sm"></div>
+        </section>
+
+        <div class="drawer-danger">
+          <div class="inset-group">
+            <button type="button" id="deleteBot" class="inset-row danger-row"></button>
+          </div>
+        </div>
+      </div>
+      <section id="filesPanel" class="side-body" role="tabpanel" aria-labelledby="filesTab" hidden>
+        <div class="section-row">
+          <strong>目录</strong>
+          <button id="refreshFiles" class="icon-btn" aria-label="刷新目录树" title="刷新目录树">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-.6 6M20 4v6h-6"/></svg>
+          </button>
+        </div>
+        <div id="fileTree"></div>
+      </section>
+    </aside>
+  </div>
 
   <template id="textEditor">
-    <textarea aria-label="文件内容" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    <textarea class="textarea" aria-label="文件内容" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
   </template>
   <template id="fileIcon">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5"/></svg>
   </template>
   <dialog id="discardFile" aria-labelledby="discardTitle">
-    <form method="dialog">
-      <h2 id="discardTitle">放弃未保存的修改？</h2>
-      <p></p>
-      <div class="actions">
-        <button value="cancel" autofocus>继续编辑</button>
-        <button value="discard">放弃修改</button>
+    <form method="dialog" class="dlg-shell">
+      <div class="dlg-head"><h2 id="discardTitle">放弃未保存的修改？</h2></div>
+      <div class="dlg-body"><p class="helper-text"></p></div>
+      <div class="dlg-foot">
+        <button class="pill primary" value="cancel" autofocus>继续编辑</button>
+        <button class="pill danger" value="discard">放弃修改</button>
       </div>
     </form>
   </dialog>
-  <template id="engineFields">
+  <template id="providerPicker">
     <details class="providers">
-      <summary></summary>
-      <input type="search" aria-label="筛选执行引擎" placeholder="按名称或标识筛选…" hidden>
-      <div role="radiogroup" aria-label="执行引擎"></div>
-      <small hidden>没有匹配的执行引擎</small>
+      <summary class="provider-trigger"></summary>
+      <input type="search" class="provider-search" aria-label="筛选执行引擎" placeholder="按名称或标识筛选…" hidden>
+      <div class="provider-menu" role="radiogroup" aria-label="执行引擎"></div>
+      <small class="helper-text" hidden>没有匹配的执行引擎</small>
     </details>
-    <small role="status"></small>
-    <label>模型<select name="model"></select></label>
-    <label>思考强度<select name="effort"></select></label>
-    <label>目录权限<select name="permissionMode"></select></label>
   </template>
-  <dialog id="editor" aria-labelledby="editorTitle">
-    <form>
-      <h2 id="editorTitle"></h2>
-      <div id="fields"></div>
-      <div class="actions"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div>
+  <template id="engineFields">
+    <div class="create-engine stack-sm">
+      <div class="engine-options">
+        <label><span class="field-label">模型</span><select class="select" name="model"></select></label>
+        <label><span class="field-label">思考强度</span><select class="select" name="effort"></select></label>
+        <label><span class="field-label">目录权限</span><select class="select" name="permissionMode"></select></label>
+      </div>
+    </div>
+  </template>
+  <dialog id="createDialog" closedby="any" aria-labelledby="createTitle">
+    <form id="createForm" class="dlg-shell">
+      <div class="dlg-head">
+        <h2 id="createTitle">新建常驻分身</h2>
+        <button type="button" class="icon-btn cancel" aria-label="关闭"></button>
+      </div>
+      <div id="createBody" class="dlg-body"></div>
+      <div class="dlg-foot">
+        <span class="helper-text">默认只读，可按需调整目录权限</span>
+        <div class="dlg-actions">
+          <button type="button" class="pill cancel">取消</button>
+          <button type="submit" class="pill primary">创建分身</button>
+        </div>
+      </div>
     </form>
   </dialog>
+
+  <dialog id="paletteDialog" closedby="any" aria-label="快速切换分身">
+    <div id="paletteBody" class="dlg-shell palette-shell"></div>
+  </dialog>
+
+  <dialog id="editor" closedby="any" aria-labelledby="editorTitle">
+    <form id="editorForm" class="dlg-shell">
+      <div class="dlg-head">
+        <h2 id="editorTitle"></h2>
+        <button type="button" class="icon-btn cancel" aria-label="关闭"></button>
+      </div>
+      <div id="fields" class="dlg-body"></div>
+      <div class="dlg-foot">
+        <span></span>
+        <div class="dlg-actions">
+          <button type="button" class="pill cancel">取消</button>
+          <button type="submit" class="pill primary">保存</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm" aria-labelledby="confirmTitle">
-    <h2 id="confirmTitle"></h2>
-    <p id="warning"></p>
-    <label class="inline"><input type="checkbox">我已确认，此操作无法撤销</label>
-    <div class="actions">
-      <button autofocus class="primary cancel">取消</button><button id="destroy" disabled>确认删除</button>
+    <div class="dlg-shell confirm-shell">
+      <div class="dlg-head">
+        <h2 id="confirmTitle"></h2>
+        <button type="button" class="icon-btn cancel" aria-label="关闭"></button>
+      </div>
+      <div class="dlg-body">
+        <p id="warning" class="confirm-warning"></p>
+        <label class="inline-check">
+          <input type="checkbox" id="confirmConsent">
+          <span>我已确认，此操作无法撤销</span>
+        </label>
+      </div>
+      <div class="dlg-foot">
+        <span></span>
+        <div class="dlg-actions">
+          <button type="button" autofocus class="pill primary cancel">取消</button>
+          <button type="button" id="destroy" class="pill danger-fill" disabled>确认删除</button>
+        </div>
+      </div>
     </div>
   </dialog>
-  <output role="status" hidden></output>
+
+  <output id="toast" class="toast" role="status" hidden></output>
 </body>
 </html>

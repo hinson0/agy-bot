@@ -9,6 +9,7 @@ import { check, exists, read, save } from '../store/files.mjs'
 import { getSyncRoot } from '../host-sync/sync.mjs'
 import { createWorkbench } from '../workbench/index.mjs'
 import { api, botFileRoute, tidyRunRoute } from './api.mjs'
+import { MASCOTS_SCRIPT } from '../mascots.mjs'
 import { createSseAdapter } from './streams.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
@@ -91,6 +92,7 @@ export function createPanelServer(
     .replaceAll('{{version}}', version).replace('{{csrf}}', auth.csrf)
     .replace('{{sdk}}', sdk ? `<script src="/preload.js?v=${version}"></script>` : '')
   const assets = new Map([
+    ['/mascots.js', ['text/javascript', MASCOTS_SCRIPT]],
     ['/app.js', ['text/javascript', readFileSync(new URL('app.js', panel))]],
     ['/bot-files.js', ['text/javascript', readFileSync(new URL('bot-files.js', panel))]],
     ['/app.css', ['text/css', readFileSync(new URL('app.css', panel))]],

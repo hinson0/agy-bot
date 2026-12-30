@@ -1,0 +1,1115 @@
+{
+  "categories": [
+    { "id": "bot", "label": "机械" },
+    { "id": "animal", "label": "灵兽" },
+    { "id": "cosmos", "label": "星空" },
+    { "id": "radar", "label": "情报" },
+    { "id": "code", "label": "研发" },
+    { "id": "guard", "label": "安全" },
+    { "id": "energy", "label": "能量" },
+    { "id": "craft", "label": "创作" },
+    { "id": "nature", "label": "自然" },
+    { "id": "life", "label": "器物" }
+  ],
+  "mascots": [
+    {
+      "id": "visor",
+      "label": "双眸",
+      "category": "bot",
+      "keywords": "robot screen eyes bot 机械 机器人",
+      "shapes": [
+        ["rect", { "x": 5.5, "y": 8, "width": 13, "height": 8.5, "rx": 3.5, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.7 }],
+        ["rect", { "x": 8.8, "y": 10.9, "width": 2, "height": 2.8, "rx": 1, "fill": "currentColor" }],
+        ["rect", { "x": 13.2, "y": 10.9, "width": 2, "height": 2.8, "rx": 1, "fill": "currentColor" }],
+        ["path", { "d": "M12 5v3", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "droid",
+      "label": "机器人",
+      "category": "bot",
+      "keywords": "android buddy head smile 机械",
+      "shapes": [
+        ["rect", { "x": 5.5, "y": 7.5, "width": 13, "height": 11, "rx": 3, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M12 4.5v3M3.5 11.5v3M20.5 11.5v3", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["circle", { "cx": 9.5, "cy": 12, "r": 1.2, "fill": "currentColor" }],
+        ["circle", { "cx": 14.5, "cy": 12, "r": 1.2, "fill": "currentColor" }],
+        ["path", { "d": "M9.5 15.5h5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "cyclops",
+      "label": "独眼",
+      "category": "bot",
+      "keywords": "mono lens scanner eye 机械",
+      "shapes": [
+        ["rect", { "x": 5, "y": 6.5, "width": 14, "height": 11, "rx": 4.5, "fill": "currentColor", "fill-opacity": 0.12, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 3.4, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1.3, "fill": "currentColor" }],
+        ["path", { "d": "M8 4.2l1.2 2.3M16 4.2l-1.2 2.3", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "mecha",
+      "label": "机甲",
+      "category": "bot",
+      "keywords": "gundam armor helmet v-fin 机械",
+      "shapes": [
+        ["path", { "d": "M6 9.5 12 5.5 18 9.5v6.2L12 19.2 6 15.7Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M5 6.5 12 9.5 19 6.5", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ["path", { "d": "M8.8 12.6h2.2M13 12.6h2.2M10.5 15.6h3", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "antenna",
+      "label": "信号塔",
+      "category": "bot",
+      "keywords": "signal radio broadcast tower 机械",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 9.5, "r": 1.7, "fill": "currentColor" }],
+        ["path", { "d": "M12 11.2v8.3M9 19.5h6M10.2 15.5h3.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["path", { "d": "M8.5 6.5a5 5 0 0 0 0 6M15.5 6.5a5 5 0 0 1 0 6", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["path", { "d": "M6 4.5a8.2 8.2 0 0 0 0 10M18 4.5a8.2 8.2 0 0 1 0 10", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.55 }]
+      ]
+    },
+    {
+      "id": "chip",
+      "label": "芯片",
+      "category": "bot",
+      "keywords": "cpu processor silicon compute 机械",
+      "shapes": [
+        ["rect", { "x": 6.5, "y": 6.5, "width": 11, "height": 11, "rx": 2.2, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["rect", { "x": 9.6, "y": 9.6, "width": 4.8, "height": 4.8, "rx": 0.8, "fill": "currentColor" }],
+        ["path", { "d": "M9.5 3.8v2.7M14.5 3.8v2.7M9.5 17.5v2.7M14.5 17.5v2.7M3.8 9.5h2.7M3.8 14.5h2.7M17.5 9.5h2.7M17.5 14.5h2.7", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "circuit",
+      "label": "电路",
+      "category": "bot",
+      "keywords": "neural node graph pcb 机械",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 2.3, "fill": "currentColor" }],
+        ["circle", { "cx": 6, "cy": 6.5, "r": 1.7, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 18, "cy": 6.5, "r": 1.7, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 6, "cy": 17.5, "r": 1.7, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 18, "cy": 17.5, "r": 1.7, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "M7.5 7.8 10.3 10.5M16.5 7.8 13.7 10.5M7.5 16.2 10.3 13.5M16.5 16.2 13.7 13.5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "terminal",
+      "label": "终端",
+      "category": "bot",
+      "keywords": "cli shell console prompt 机械",
+      "shapes": [
+        ["rect", { "x": 4.2, "y": 5.5, "width": 15.6, "height": 13, "rx": 2.6, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "m8 10 2.8 2.3L8 14.6M12.5 14.6h3.6", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "drone",
+      "label": "无人机",
+      "category": "bot",
+      "keywords": "quadcopter uav fly scout 机械",
+      "shapes": [
+        ["circle", { "cx": 6.5, "cy": 7.5, "r": 2.3, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 17.5, "cy": 7.5, "r": 2.3, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 6.5, "cy": 16.5, "r": 2.3, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 17.5, "cy": 16.5, "r": 2.3, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "m8.3 9.2 2 1.6M15.7 9.2l-2 1.6M8.3 14.8l2-1.6M15.7 14.8l-2-1.6", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["rect", { "x": 9.6, "y": 9.8, "width": 4.8, "height": 4.4, "rx": 1.4, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "automaton",
+      "label": "齿轮偶",
+      "category": "bot",
+      "keywords": "gear cog clockwork engine 机械",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 4.8, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1.8, "fill": "currentColor" }],
+        ["path", { "d": "M12 4.3v2.4M12 17.3v2.4M4.3 12h2.4M17.3 12h2.4M6.6 6.6l1.7 1.7M15.7 15.7l1.7 1.7M17.4 6.6l-1.7 1.7M8.3 15.7l-1.7 1.7", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "owl",
+      "label": "守卫",
+      "category": "animal",
+      "keywords": "bird night watch wisdom 灵兽 猫头鹰",
+      "shapes": [
+        ["path", { "d": "M6.8 9.5a5.2 5.2 0 0 1 10.4 0v5.3a3 3 0 0 1-3 3H9.8a3 3 0 0 1-3-3V9.5Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 9.7, "cy": 11.3, "r": 1.5, "fill": "currentColor" }],
+        ["circle", { "cx": 14.3, "cy": 11.3, "r": 1.5, "fill": "currentColor" }],
+        ["path", { "d": "m10.8 14.3 1.2 1.1 1.2-1.1", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "cat",
+      "label": "猫咪",
+      "category": "animal",
+      "keywords": "kitten neko pet feline 灵兽",
+      "shapes": [
+        ["path", { "d": "M6 12.2V6.2l3.8 2.6a6 6 0 0 1 4.4 0L18 6.2v6a6 6 0 0 1-12 0Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 9.6, "cy": 12.4, "r": 1.1, "fill": "currentColor" }],
+        ["circle", { "cx": 14.4, "cy": 12.4, "r": 1.1, "fill": "currentColor" }],
+        ["path", { "d": "M11.2 14.8h1.6M4.2 13.5l2.2.3M19.8 13.5l-2.2.3", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "fox",
+      "label": "狐狸",
+      "category": "animal",
+      "keywords": "kitsune sly clever animal 灵兽",
+      "shapes": [
+        ["path", { "d": "M5.5 5.8 9.2 9.4h5.6l3.7-3.6-1 8.4L12 19.2 6.5 14.2Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 9.6, "cy": 13, "r": 1.1, "fill": "currentColor" }],
+        ["circle", { "cx": 14.4, "cy": 13, "r": 1.1, "fill": "currentColor" }],
+        ["circle", { "cx": 12, "cy": 16.5, "r": 1.1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "bear",
+      "label": "小熊",
+      "category": "animal",
+      "keywords": "teddy cub forest animal 灵兽",
+      "shapes": [
+        ["circle", { "cx": 7.4, "cy": 7.6, "r": 2.1, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 16.6, "cy": 7.6, "r": 2.1, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 13, "r": 6, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 9.8, "cy": 12, "r": 1.05, "fill": "currentColor" }],
+        ["circle", { "cx": 14.2, "cy": 12, "r": 1.05, "fill": "currentColor" }],
+        ["ellipse", { "cx": 12, "cy": 14.8, "rx": 2.2, "ry": 1.5, "stroke": "currentColor", "stroke-width": 1.3 }],
+        ["circle", { "cx": 12, "cy": 14.3, "r": 0.7, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "panda",
+      "label": "熊猫",
+      "category": "animal",
+      "keywords": "bamboo cute bear animal 灵兽",
+      "shapes": [
+        ["circle", { "cx": 7.2, "cy": 7.5, "r": 2.1, "fill": "currentColor" }],
+        ["circle", { "cx": 16.8, "cy": 7.5, "r": 2.1, "fill": "currentColor" }],
+        ["circle", { "cx": 12, "cy": 13, "r": 6, "fill": "currentColor", "fill-opacity": 0.12, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["ellipse", { "cx": 9.5, "cy": 12.6, "rx": 1.8, "ry": 1.3, "transform": "rotate(-20 9.5 12.6)", "fill": "currentColor" }],
+        ["ellipse", { "cx": 14.5, "cy": 12.6, "rx": 1.8, "ry": 1.3, "transform": "rotate(20 14.5 12.6)", "fill": "currentColor" }],
+        ["path", { "d": "M11.1 15.6q.9.8 1.8 0", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "rabbit",
+      "label": "兔子",
+      "category": "animal",
+      "keywords": "bunny ears hop fast 灵兽",
+      "shapes": [
+        ["path", { "d": "M9.3 10.5c-.8-3.8-.3-6 1-6s1.4 2.2 1 5.4M14.7 10.5c.8-3.8.3-6-1-6s-1.4 2.2-1 5.4", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["circle", { "cx": 12, "cy": 14.3, "r": 4.9, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 10.2, "cy": 13.8, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 13.8, "cy": 13.8, "r": 1, "fill": "currentColor" }],
+        ["path", { "d": "M11.2 16.2h1.6", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "orca",
+      "label": "虎鲸",
+      "category": "animal",
+      "keywords": "whale ocean killer marine 灵兽 鲸鱼",
+      "shapes": [
+        ["path", { "d": "M4.5 15.2c1.2-4.6 5.2-7.4 10-7 2.8.2 4.8 1.7 5.2 3.8.4 2.2-1.4 4.3-4.6 4.7-3.4.4-5.7-.3-7.6.6-1.1.5-2.1.2-3-2.1Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M10.8 8.3 12.2 4.8c1.1 1 1.6 2.2 1.6 3.5", "fill": "currentColor", "fill-opacity": 0.25, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }],
+        ["ellipse", { "cx": 15.8, "cy": 11.4, "rx": 1.6, "ry": 1, "transform": "rotate(-15 15.8 11.4)", "fill": "currentColor" }],
+        ["path", { "d": "M4.8 15.2 3.5 13.2M4.8 15.2 3.7 17.5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "octopus",
+      "label": "章鱼",
+      "category": "animal",
+      "keywords": "squid tentacles multitask sea 灵兽",
+      "shapes": [
+        ["path", { "d": "M7 11a5 5 0 0 1 10 0c0 2.4-1.3 4-3 4.6h-4C8.3 15 7 13.4 7 11Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 10, "cy": 11.2, "r": 1.1, "fill": "currentColor" }],
+        ["circle", { "cx": 14, "cy": 11.2, "r": 1.1, "fill": "currentColor" }],
+        ["path", { "d": "M8.2 15.4c-.5 2-1.7 3-2.9 3.1M10.8 15.6c-.1 1.8-.3 3.1.4 3.7M13.2 15.6c.1 1.8.3 3.1-.4 3.7M15.8 15.4c.5 2 1.7 3 2.9 3.1", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "bee",
+      "label": "蜜蜂",
+      "category": "animal",
+      "keywords": "worker hive busy insect 灵兽",
+      "shapes": [
+        ["ellipse", { "cx": 12, "cy": 13.4, "rx": 4.2, "ry": 5.2, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M8.2 12.2h7.6M8.4 15h7.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["path", { "d": "M8.3 10.6C5 9.2 4.2 6.8 6 5.6c1.5-1 3.4.6 4.2 2.9M15.7 10.6c3.3-1.4 4.1-3.8 2.3-5-1.5-1-3.4.6-4.2 2.9", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "butterfly",
+      "label": "蝴蝶",
+      "category": "animal",
+      "keywords": "wing transform light insect 灵兽",
+      "shapes": [
+        ["path", { "d": "M12 10.5C9.5 5.5 4.8 6 5 10.2c.2 2.6 2.8 3.3 5 3.3-2.2.7-3.4 2.5-2.2 4.5 1.1 1.7 3.5.7 4.2-2.5", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 10.5c2.5-5 7.2-4.5 7-.3-.2 2.6-2.8 3.3-5 3.3 2.2.7 3.4 2.5 2.2 4.5-1.1 1.7-3.5.7-4.2-2.5", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 7.5v10", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "core",
+      "label": "星核",
+      "category": "cosmos",
+      "keywords": "star spark nova ai 星空",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 6.4, "stroke": "currentColor", "stroke-width": 1.4, "opacity": 0.5 }],
+        ["path", { "d": "M12 5.5 13.8 10.2 18.5 12 13.8 13.8 12 18.5 10.2 13.8 5.5 12 10.2 10.2Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "saturn",
+      "label": "土星",
+      "category": "cosmos",
+      "keywords": "planet ring space cosmos 星空",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 4.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["ellipse", { "cx": 12, "cy": 12, "rx": 8.6, "ry": 2.9, "transform": "rotate(-26 12 12)", "stroke": "currentColor", "stroke-width": 1.5 }]
+      ]
+    },
+    {
+      "id": "crescent",
+      "label": "新月",
+      "category": "cosmos",
+      "keywords": "moon night sleep dream 星空 月亮",
+      "shapes": [
+        ["path", { "d": "M16.8 15.2A6.5 6.5 0 0 1 8.8 7.2a6.6 6.6 0 1 0 8 8Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M16.6 5.5 17.2 7.2 18.9 7.8 17.2 8.4 16.6 10.1 16 8.4 14.3 7.8 16 7.2Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "sun",
+      "label": "太阳",
+      "category": "cosmos",
+      "keywords": "solar day bright light 星空",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 3.8, "fill": "currentColor", "fill-opacity": 0.2, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M12 4.2v2.1M12 17.7v2.1M4.2 12h2.1M17.7 12h2.1M6.5 6.5l1.5 1.5M16 16l1.5 1.5M17.5 6.5 16 8M8 16l-1.5 1.5", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "comet",
+      "label": "彗星",
+      "category": "cosmos",
+      "keywords": "meteor shooting star fast 星空",
+      "shapes": [
+        ["path", { "d": "M11.6 10.6 17.6 5M9.5 8.5 14 4.5M13.8 13.8 18.5 9.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "opacity": 0.65 }],
+        ["path", { "d": "M9 11.4 10.2 14l2.6 1.2-2.6 1.2L9 19l-1.2-2.6L5.2 15.2l2.6-1.2Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "rocket",
+      "label": "火箭",
+      "category": "cosmos",
+      "keywords": "launch ship deploy boost 星空",
+      "shapes": [
+        ["path", { "d": "M14.5 9.5c2.2-2.2 3.8-4.3 4.2-4.7-.4.4-2.5 2-4.7 4.2l-3.4 3.4 2.5 2.5 3.4-3.4Z", "fill": "currentColor", "fill-opacity": 0.16 }],
+        ["path", { "d": "M18.6 5.4c-3.2.2-6.1 1.6-8.4 3.9l-2 2 4.5 4.5 2-2c2.3-2.3 3.7-5.2 3.9-8.4Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M9.3 10.2 6.2 10.8 5.2 13.3l3 .7M13.8 14.7l-.6 3.1-2.5 1-.7-3M6.2 17.8l2-2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ["circle", { "cx": 14.2, "cy": 9.8, "r": 1.1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "ufo",
+      "label": "飞碟",
+      "category": "cosmos",
+      "keywords": "saucer alien space hover 星空",
+      "shapes": [
+        ["path", { "d": "M8.2 10.8a3.8 3.8 0 0 1 7.6 0", "fill": "currentColor", "fill-opacity": 0.18, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["ellipse", { "cx": 12, "cy": 12.2, "rx": 7.4, "ry": 2.6, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 8.6, "cy": 12.3, "r": 0.85, "fill": "currentColor" }],
+        ["circle", { "cx": 12, "cy": 12.8, "r": 0.85, "fill": "currentColor" }],
+        ["circle", { "cx": 15.4, "cy": 12.3, "r": 0.85, "fill": "currentColor" }],
+        ["path", { "d": "M9.6 15.8 8.3 19M14.4 15.8 15.7 19", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.65 }]
+      ]
+    },
+    {
+      "id": "orbit",
+      "label": "轨道",
+      "category": "cosmos",
+      "keywords": "atom physics quantum electron 星空",
+      "shapes": [
+        ["ellipse", { "cx": 12, "cy": 12, "rx": 7.8, "ry": 3.3, "transform": "rotate(35 12 12)", "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["ellipse", { "cx": 12, "cy": 12, "rx": 7.8, "ry": 3.3, "transform": "rotate(-35 12 12)", "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1.8, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "constellation",
+      "label": "星座",
+      "category": "cosmos",
+      "keywords": "stars map dipper sky 星空",
+      "shapes": [
+        ["path", { "d": "m5.8 15.5 4.2-4.8 4.4 2.1 3.8-6.3", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "opacity": 0.65 }],
+        ["path", { "d": "m14.4 12.8 3.2 4.4", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.65 }],
+        ["circle", { "cx": 5.8, "cy": 15.5, "r": 1.5, "fill": "currentColor" }],
+        ["circle", { "cx": 10, "cy": 10.7, "r": 1.7, "fill": "currentColor" }],
+        ["circle", { "cx": 14.4, "cy": 12.8, "r": 1.5, "fill": "currentColor" }],
+        ["circle", { "cx": 18.2, "cy": 6.5, "r": 1.7, "fill": "currentColor" }],
+        ["circle", { "cx": 17.6, "cy": 17.2, "r": 1.3, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "eclipse",
+      "label": "日蚀",
+      "category": "cosmos",
+      "keywords": "shadow corona dusk dark 星空",
+      "shapes": [
+        ["circle", { "cx": 10.6, "cy": 12, "r": 5.6, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 13.6, "cy": 12, "r": 5.2, "fill": "currentColor", "fill-opacity": 0.25, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "M5 7.5l1.2.8M5 16.5l1.2-.8M10.6 4.4v1.3M10.6 18.3v1.3", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.6 }]
+      ]
+    },
+    {
+      "id": "radar",
+      "label": "雷达",
+      "category": "radar",
+      "keywords": "scan monitor news intel 情报",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 7, "stroke": "currentColor", "stroke-width": 1.5, "opacity": 0.55 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 3.4, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "M12 12 17.5 7", "stroke": "currentColor", "stroke-width": 1.8, "stroke-linecap": "round" }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1.4, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "eye",
+      "label": "洞察",
+      "category": "radar",
+      "keywords": "vision inspect observe look 情报 眼睛",
+      "shapes": [
+        ["path", { "d": "M4.2 12c2-3.6 4.7-5.4 7.8-5.4s5.8 1.8 7.8 5.4c-2 3.6-4.7 5.4-7.8 5.4S6.2 15.6 4.2 12Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 12, "cy": 12, "r": 2.4, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "loupe",
+      "label": "放大镜",
+      "category": "radar",
+      "keywords": "search find query research 情报 搜索",
+      "shapes": [
+        ["circle", { "cx": 10.6, "cy": 10.6, "r": 5.3, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.7 }],
+        ["path", { "d": "m14.7 14.7 4.4 4.4", "stroke": "currentColor", "stroke-width": 1.9, "stroke-linecap": "round" }],
+        ["path", { "d": "M8.3 9.2a2.8 2.8 0 0 1 2.5-1.5", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.65 }]
+      ]
+    },
+    {
+      "id": "compass",
+      "label": "罗盘",
+      "category": "radar",
+      "keywords": "navigate guide direction explore 情报 指南针",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 7.2, "fill": "currentColor", "fill-opacity": 0.12, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["polygon", { "points": "15.4,8.6 13.3,13.3 8.6,15.4 10.7,10.7", "fill": "currentColor", "fill-opacity": 0.28, "stroke": "currentColor", "stroke-width": 1.4, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "telescope",
+      "label": "望远镜",
+      "category": "radar",
+      "keywords": "distant forecast explore outlook 情报",
+      "shapes": [
+        ["path", { "d": "m5.5 11.4 11-5 2.1 4.4-11.2 4.2Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M11.6 13.4 9 19.2M12.4 13.2l2.8 6M12 13.4v5.8", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "satellite",
+      "label": "卫星",
+      "category": "radar",
+      "keywords": "orbit relay telemetry feed 情报",
+      "shapes": [
+        ["rect", { "x": 9.6, "y": 9.6, "width": 4.8, "height": 4.8, "rx": 1, "transform": "rotate(45 12 12)", "fill": "currentColor" }],
+        ["rect", { "x": 4.5, "y": 4.8, "width": 4.2, "height": 3.4, "rx": 0.8, "transform": "rotate(45 6.6 6.5)", "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["rect", { "x": 15.3, "y": 15.8, "width": 4.2, "height": 3.4, "rx": 0.8, "transform": "rotate(45 17.4 17.5)", "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "M14.5 9.5 17.8 6.2M15.8 5.2a4.5 4.5 0 0 1 3 3", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "beacon",
+      "label": "灯塔",
+      "category": "radar",
+      "keywords": "lighthouse alert warn guide 情报",
+      "shapes": [
+        ["path", { "d": "M9.5 19.2h5l-1-8.7h-3Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M9.8 10.5 12 6.8l2.2 3.7M7.8 19.2h8.4", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ["path", { "d": "M5 7.4l2.5 1.2M19 7.4l-2.5 1.2M5 10.8h2.2M19 10.8h-2.2", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.65 }]
+      ]
+    },
+    {
+      "id": "target",
+      "label": "靶心",
+      "category": "radar",
+      "keywords": "bullseye aim focus precision 情报 目标",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 7, "stroke": "currentColor", "stroke-width": 1.5, "opacity": 0.55 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 4, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 1.5, "fill": "currentColor" }],
+        ["path", { "d": "M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "binoculars",
+      "label": "双筒镜",
+      "category": "radar",
+      "keywords": "scout watch recon track 情报",
+      "shapes": [
+        ["circle", { "cx": 8.2, "cy": 14.4, "r": 3.4, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 15.8, "cy": 14.4, "r": 3.4, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M6.5 11.4 8 6.8h2.2l.8 4.4M17.5 11.4 16 6.8h-2.2l-.8 4.4M11 10.6h2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "sonar",
+      "label": "声呐",
+      "category": "radar",
+      "keywords": "ping echo wave detect 情报",
+      "shapes": [
+        ["circle", { "cx": 6.8, "cy": 17.2, "r": 2.1, "fill": "currentColor" }],
+        ["path", { "d": "M6.8 12.2a5 5 0 0 1 5 5", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["path", { "d": "M6.8 8.4a8.8 8.8 0 0 1 8.8 8.8", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "opacity": 0.78 }],
+        ["path", { "d": "M6.8 4.8a12.4 12.4 0 0 1 12.4 12.4", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "opacity": 0.5 }]
+      ]
+    },
+    {
+      "id": "code",
+      "label": "代码",
+      "category": "code",
+      "keywords": "dev program syntax bracket 研发 编程",
+      "shapes": [
+        ["path", { "d": "m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.4 6.5l-2.8 11", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "branch",
+      "label": "分支",
+      "category": "code",
+      "keywords": "git merge pr repo 研发",
+      "shapes": [
+        ["circle", { "cx": 7.5, "cy": 6.5, "r": 2, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 7.5, "cy": 17.5, "r": 2, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 16.5, "cy": 8.5, "r": 2, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M7.5 8.5v7M16.5 10.5c0 3.2-3 4.2-9 4.5", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "bug",
+      "label": "除虫",
+      "category": "code",
+      "keywords": "debug qa issue beetle 研发 调试",
+      "shapes": [
+        ["rect", { "x": 8, "y": 8.8, "width": 8, "height": 9.4, "rx": 4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M9.5 8.8a2.5 2.5 0 0 1 5 0M12 8.8v9.4M8.5 5.4l1.5 1.8M15.5 5.4 14 7.2M5 11.2h3M16 11.2h3M4.8 14.5H8M16 14.5h3.2M6 17.8l2.3-1.2M18 17.8l-2.3-1.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "wrench",
+      "label": "扳手",
+      "category": "code",
+      "keywords": "fix repair tool ops 研发 运维",
+      "shapes": [
+        ["path", { "d": "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l2.2-2.2a5.2 5.2 0 0 1-6.9 6.9l-6 6a1.9 1.9 0 0 1-2.7-2.7l6-6a5.2 5.2 0 0 1 6.9-6.9Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "hammer",
+      "label": "铁锤",
+      "category": "code",
+      "keywords": "build forge craft tool 研发 构建",
+      "shapes": [
+        ["path", { "d": "m13.8 5.2 5 5-2.6 2.6-5-5Z", "fill": "currentColor", "fill-opacity": 0.18, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "m12.3 11.7-6.6 6.6a1.4 1.4 0 0 0 2 2l6.6-6.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "database",
+      "label": "数据库",
+      "category": "code",
+      "keywords": "sql storage memory table 研发 数据",
+      "shapes": [
+        ["ellipse", { "cx": 12, "cy": 7, "rx": 6.4, "ry": 2.4, "fill": "currentColor", "fill-opacity": 0.18, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M5.6 7v10c0 1.3 2.9 2.4 6.4 2.4s6.4-1.1 6.4-2.4V7", "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M5.6 12c0 1.3 2.9 2.4 6.4 2.4s6.4-1.1 6.4-2.4", "stroke": "currentColor", "stroke-width": 1.5 }]
+      ]
+    },
+    {
+      "id": "server",
+      "label": "服务器",
+      "category": "code",
+      "keywords": "rack infra host backend 研发 后端",
+      "shapes": [
+        ["rect", { "x": 4.8, "y": 5.5, "width": 14.4, "height": 5.5, "rx": 1.8, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["rect", { "x": 4.8, "y": 13, "width": 14.4, "height": 5.5, "rx": 1.8, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 8, "cy": 8.25, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 8, "cy": 15.75, "r": 1, "fill": "currentColor" }],
+        ["path", { "d": "M11.5 8.25h4.5M11.5 15.75h4.5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "cloud",
+      "label": "云端",
+      "category": "code",
+      "keywords": "saas sync remote weather 研发 云",
+      "shapes": [
+        ["path", { "d": "M7.6 17.5h9.2a3.6 3.6 0 0 0 .5-7.2 5 5 0 0 0-9.6-1.1A3.9 3.9 0 0 0 7.6 17.5Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "container",
+      "label": "容器",
+      "category": "code",
+      "keywords": "cube box docker package 研发 盒子",
+      "shapes": [
+        ["path", { "d": "M12 4.5 18.8 8.3v7.4L12 19.5 5.2 15.7V8.3Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M5.4 8.4 12 12l6.6-3.6M12 12v7.3", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "pipeline",
+      "label": "流水线",
+      "category": "code",
+      "keywords": "ci cd workflow stages 研发",
+      "shapes": [
+        ["circle", { "cx": 6, "cy": 12, "r": 2.1, "fill": "currentColor", "fill-opacity": 0.2, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 7.5, "r": 2.1, "fill": "currentColor", "fill-opacity": 0.2, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 16.5, "r": 2.1, "fill": "currentColor", "fill-opacity": 0.2, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 18, "cy": 12, "r": 2.1, "fill": "currentColor" }],
+        ["path", { "d": "m7.7 10.7 2.5-2M7.7 13.3l2.5 2M13.8 8.8l2.5 2M13.8 15.2l2.5-2", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "shield",
+      "label": "护盾",
+      "category": "guard",
+      "keywords": "security protect audit safe 安全 防护",
+      "shapes": [
+        ["path", { "d": "M12 4.3 5.5 7v5.4c0 4 2.7 6.9 6.5 8 3.8-1.1 6.5-4 6.5-8V7Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "m9.2 12.2 2 2 3.8-4", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "lock",
+      "label": "密钥锁",
+      "category": "guard",
+      "keywords": "padlock auth secret vault 安全 锁",
+      "shapes": [
+        ["rect", { "x": 6, "y": 10.6, "width": 12, "height": 8.6, "rx": 2.2, "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M8.6 10.6V8.2a3.4 3.4 0 0 1 6.8 0v2.4", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["circle", { "cx": 12, "cy": 14.4, "r": 1.2, "fill": "currentColor" }],
+        ["path", { "d": "M12 15.6v1.4", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "key",
+      "label": "钥匙",
+      "category": "guard",
+      "keywords": "access token unlock credential 安全",
+      "shapes": [
+        ["circle", { "cx": 8.3, "cy": 12, "r": 3.5, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M11.8 12h7.6M16.2 12v2.8M18.8 12v2", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "fingerprint",
+      "label": "指纹",
+      "category": "guard",
+      "keywords": "identity verify bio auth 安全",
+      "shapes": [
+        ["path", { "d": "M6.5 11.8a5.5 5.5 0 0 1 11 0v2.5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "opacity": 0.65 }],
+        ["path", { "d": "M8.8 12a3.2 3.2 0 0 1 6.4 0v4.2c0 1.2-.4 2.2-1 3", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["path", { "d": "M12 11.8v4.8c0 1.1-.6 2.1-1.6 2.8M8.8 15.3c0 1.4-.5 2.5-1.4 3.4", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "firewall",
+      "label": "防火墙",
+      "category": "guard",
+      "keywords": "wall block filter network 安全",
+      "shapes": [
+        ["rect", { "x": 4.8, "y": 7, "width": 14.4, "height": 11.2, "rx": 1.6, "fill": "currentColor", "fill-opacity": 0.12, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M4.8 10.7h14.4M4.8 14.5h14.4M9.6 7v3.7M14.4 7v3.7M12 10.7v3.8M9.6 14.5v3.7M14.4 14.5v3.7", "stroke": "currentColor", "stroke-width": 1.4 }]
+      ]
+    },
+    {
+      "id": "helmet",
+      "label": "骑士盔",
+      "category": "guard",
+      "keywords": "knight paladin defend visor 安全",
+      "shapes": [
+        ["path", { "d": "M6.5 11.2a5.5 5.5 0 0 1 11 0v4.6L12 19.2l-5.5-3.4Z", "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 5.7v13.3M8.2 12h7.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "vault",
+      "label": "保险库",
+      "category": "guard",
+      "keywords": "safe bank store secret 安全",
+      "shapes": [
+        ["rect", { "x": 4.8, "y": 5.2, "width": 14.4, "height": 13.6, "rx": 2.4, "fill": "currentColor", "fill-opacity": 0.13, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 12.6, "cy": 12, "r": 3.4, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12.6, "cy": 12, "r": 1, "fill": "currentColor" }],
+        ["path", { "d": "M12.6 8.6v1.4M12.6 14v1.4M9.2 12h1.4M14.6 12H16M4.8 9h1.6M4.8 15h1.6", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "anchor",
+      "label": "船锚",
+      "category": "guard",
+      "keywords": "stable sea pin reliable 安全 锚",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 6.4, "r": 1.8, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M12 8.2v11.2M8.4 10.6h7.2M5.6 14.2a6.4 6.4 0 0 0 12.8 0M4.8 15.2l.8-1.4 1.4.8M19.2 15.2l-.8-1.4-1.4.8", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "watchdog",
+      "label": "哨兵",
+      "category": "guard",
+      "keywords": "wolf guard alert sentinel 安全 狼",
+      "shapes": [
+        ["path", { "d": "M6.2 6.2 9.4 9.2h5.2l3.2-3v6.5L14.8 18.8H9.2L6.2 12.7Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "m9 11.8 1.6.7M15 11.8l-1.6.7M10.7 15.6h2.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "scale",
+      "label": "天平",
+      "category": "guard",
+      "keywords": "balance justice policy rule 安全 规则",
+      "shapes": [
+        ["path", { "d": "M12 5.2v13.8M8.5 19h7M6 8.2h12", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["path", { "d": "M6 8.2 4.4 13a2.4 2.4 0 0 0 4.8 0L7.6 8.2M18 8.2 16.4 13a2.4 2.4 0 0 0 4.8 0l-1.6-4.8", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "bolt",
+      "label": "闪电",
+      "category": "energy",
+      "keywords": "flash fast zap lightning 能量 速度",
+      "shapes": [
+        ["path", { "d": "M13.2 4.5 6.8 13h4.5l-.8 6.5 6.7-8.5h-4.6l.6-6.5Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "flame",
+      "label": "烈焰",
+      "category": "energy",
+      "keywords": "fire hot burn spark 能量 火",
+      "shapes": [
+        ["path", { "d": "M12.4 4.5c1.2 3.1 4.6 4.7 4.6 8.6a5 5 0 0 1-10 0c0-2.4 1.3-4.2 2.4-5.4.1 1.6 1 2.2 1.6 2.2-.2-2 .4-4 1.4-5.4Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 12.2c1.1 1.1 1.8 2 1.8 3.2a1.8 1.8 0 0 1-3.6 0c0-1.2.7-2.1 1.8-3.2Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "wave",
+      "label": "声波",
+      "category": "energy",
+      "keywords": "audio equalizer sound voice 能量 音频",
+      "shapes": [
+        ["path", { "d": "M5.5 10.5v3M8.7 7.5v9M12 5.2v13.6M15.3 8.2v7.6M18.5 10.2v3.6", "stroke": "currentColor", "stroke-width": 1.9, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "pulse",
+      "label": "脉搏",
+      "category": "energy",
+      "keywords": "heartbeat health metric ecg 能量 监控",
+      "shapes": [
+        ["path", { "d": "M3.8 12.5h3.5l1.9-5.3 3.2 9.6 2.2-5.8 1.4 1.5h4.2", "stroke": "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "tornado",
+      "label": "旋风",
+      "category": "energy",
+      "keywords": "wind cyclone swirl storm 能量 风",
+      "shapes": [
+        ["path", { "d": "M5.5 6.8h13M7.2 10.3h10.2M8.8 13.8h6.4M10.5 17.3h3.2", "stroke": "currentColor", "stroke-width": 1.8, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "magnet",
+      "label": "磁铁",
+      "category": "energy",
+      "keywords": "attract pull lead force 能量",
+      "shapes": [
+        ["path", { "d": "M6.5 6.2v6.2a5.5 5.5 0 0 0 11 0V6.2h-3v6.2a2.5 2.5 0 0 1-5 0V6.2Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M6.5 9.2h3M14.5 9.2h3", "stroke": "currentColor", "stroke-width": 1.6 }]
+      ]
+    },
+    {
+      "id": "battery",
+      "label": "电池",
+      "category": "energy",
+      "keywords": "power charge full status 能量",
+      "shapes": [
+        ["rect", { "x": 4.2, "y": 7.5, "width": 13.8, "height": 9, "rx": 2, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M19.8 10.3v3.4", "stroke": "currentColor", "stroke-width": 1.8, "stroke-linecap": "round" }],
+        ["path", { "d": "m11.5 9.3-2.2 2.9h2l-.5 2.6 2.3-3h-2l.4-2.5Z", "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "turbine",
+      "label": "涡轮",
+      "category": "energy",
+      "keywords": "fan spin turbo engine 能量",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 12, "r": 1.7, "fill": "currentColor" }],
+        ["path", { "d": "M12 10.3c0-3.2 1.8-5.5 3.6-4.8 1.5.6.5 3.8-2.2 5.4M13.5 12.8c2.8 1.6 3.9 4.3 2.4 5.5-1.3 1-3.5-1.3-3.6-4.5M10.5 12.8c-2.8 1.6-5.7 1.1-6-.8-.2-1.6 2.9-2.2 5.7-.8", "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "snowflake",
+      "label": "冰晶",
+      "category": "energy",
+      "keywords": "ice frost freeze cold 能量 雪花",
+      "shapes": [
+        ["path", { "d": "M12 4.5v15M5.5 8.2l13 7.6M18.5 8.2l-13 7.6", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["path", { "d": "m10.3 6 1.7 1.5L13.7 6M10.3 18l1.7-1.5 1.7 1.5M6.3 10.6l1.8-.3-.3-1.8M17.7 13.4l-1.8.3.3 1.8", "stroke": "currentColor", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "droplet",
+      "label": "水滴",
+      "category": "energy",
+      "keywords": "water rain pure fluid 能量 水",
+      "shapes": [
+        ["path", { "d": "M12 4.8C9.3 8.5 6.8 11.4 6.8 14.3a5.2 5.2 0 0 0 10.4 0c0-2.9-2.5-5.8-5.2-9.5Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M9.5 14.4a2.5 2.5 0 0 0 2.5 2.5", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.65 }]
+      ]
+    },
+    {
+      "id": "prism",
+      "label": "棱镜",
+      "category": "craft",
+      "keywords": "triangle review optics light 创作 评审",
+      "shapes": [
+        ["path", { "d": "M12 5 18.8 17.5H5.2Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 5v12.5", "stroke": "currentColor", "stroke-width": 1.3, "opacity": 0.6 }]
+      ]
+    },
+    {
+      "id": "quill",
+      "label": "羽笔",
+      "category": "craft",
+      "keywords": "write feather author copy 创作 写作",
+      "shapes": [
+        ["path", { "d": "M18.6 5.4C13.8 5.6 9.8 8.3 8 13.5L6 18.5l5-2c5.2-1.8 7.9-5.8 7.6-11.1Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M6 18.5 14.5 10", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "brush",
+      "label": "画笔",
+      "category": "craft",
+      "keywords": "paint art design ui 创作 设计",
+      "shapes": [
+        ["path", { "d": "m17.8 5.2 1 1-7.4 7.4-2.2-2.2Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M9.5 12.8c-1.8.2-3 1.5-3 3.2 0 1-.8 1.9-1.7 2.2 1.6.9 4.5.7 5.7-.9.8-1 .7-2.4.3-3.2", "fill": "currentColor", "fill-opacity": 0.25, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "palette",
+      "label": "调色盘",
+      "category": "craft",
+      "keywords": "color studio theme visual 创作 配色",
+      "shapes": [
+        ["path", { "d": "M12 4.8a7.2 7.2 0 1 0 1.4 14.3c1.2-.2 1.8-1 1.6-2-.2-.9.5-1.7 1.4-1.7h1.1a2.6 2.6 0 0 0 2.2-3.4A7.2 7.2 0 0 0 12 4.8Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 8.6, "cy": 10.2, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 11.8, "cy": 8.2, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 15.2, "cy": 9.8, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 8.8, "cy": 14, "r": 1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "camera",
+      "label": "相机",
+      "category": "craft",
+      "keywords": "photo video visual media 创作 摄影",
+      "shapes": [
+        ["path", { "d": "M5 8.8h2.6L9 6.6h6l1.4 2.2H19a1.8 1.8 0 0 1 1.8 1.8v6.8a1.8 1.8 0 0 1-1.8 1.8H5a1.8 1.8 0 0 1-1.8-1.8v-6.8A1.8 1.8 0 0 1 5 8.8Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 12, "cy": 13.7, "r": 2.9, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 12, "cy": 13.7, "r": 1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "music",
+      "label": "音符",
+      "category": "craft",
+      "keywords": "song melody rhythm audio 创作 音乐",
+      "shapes": [
+        ["path", { "d": "M9.5 16.5V7.5l8-1.8v8.8", "stroke": "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ["circle", { "cx": 7.5, "cy": 16.8, "r": 2.1, "fill": "currentColor" }],
+        ["circle", { "cx": 15.5, "cy": 14.8, "r": 2.1, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "mic",
+      "label": "麦克风",
+      "category": "craft",
+      "keywords": "podcast voice speech talk 创作 语音",
+      "shapes": [
+        ["rect", { "x": 9.3, "y": 4.8, "width": 5.4, "height": 8.6, "rx": 2.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M6.8 11.4a5.2 5.2 0 0 0 10.4 0M12 16.6v2.9M9.2 19.5h5.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "book",
+      "label": "典籍",
+      "category": "craft",
+      "keywords": "docs wiki read knowledge 创作 文档",
+      "shapes": [
+        ["path", { "d": "M12 7.2c-1.8-1.4-4.2-1.7-7-1.4v11.4c2.8-.3 5.2 0 7 1.4 1.8-1.4 4.2-1.7 7-1.4V5.8c-2.8-.3-5.2 0-7 1.4Z", "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 7.2v11.4", "stroke": "currentColor", "stroke-width": 1.5 }]
+      ]
+    },
+    {
+      "id": "newspaper",
+      "label": "日报",
+      "category": "craft",
+      "keywords": "news digest brief press 创作 新闻",
+      "shapes": [
+        ["rect", { "x": 4.8, "y": 5.5, "width": 14.4, "height": 13, "rx": 2, "fill": "currentColor", "fill-opacity": 0.14, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["rect", { "x": 7.5, "y": 8.2, "width": 4.2, "height": 4.2, "rx": 0.8, "fill": "currentColor" }],
+        ["path", { "d": "M13.6 9h3.2M13.6 11.8h3.2M7.5 15.2h9.3", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "megaphone",
+      "label": "喇叭",
+      "category": "craft",
+      "keywords": "announce marketing broadcast notify 创作 通知",
+      "shapes": [
+        ["path", { "d": "M5.2 10.6h3.2l8.4-4.2v11.2l-8.4-4.2H5.2a1.4 1.4 0 0 1 0-2.8Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M7.8 13.4 9.2 18h2.2l-1.1-4.2M19 9.5c.8.8.8 4.2 0 5", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "leaf",
+      "label": "绿叶",
+      "category": "nature",
+      "keywords": "plant eco fresh green 自然 树叶",
+      "shapes": [
+        ["path", { "d": "M18.2 5.8C11.4 5.8 6.5 9.2 6.5 15.2c0 1.3.4 2.2 1.2 2.9 6.3.4 10.5-3.9 10.5-12.3Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M6 19 14.2 10.8", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "sprout",
+      "label": "萌芽",
+      "category": "nature",
+      "keywords": "seedling grow start new 自然 发芽",
+      "shapes": [
+        ["path", { "d": "M12 19v-7.5", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }],
+        ["path", { "d": "M12 11.8c-4.2 0-6-2.4-6-5.5 3.6 0 6 1.8 6 5.5ZM12 13.2c4.2 0 6-2.4 6-5.5-3.6 0-6 1.8-6 5.5Z", "fill": "currentColor", "fill-opacity": 0.18, "stroke": "currentColor", "stroke-width": 1.5, "stroke-linejoin": "round" }],
+        ["path", { "d": "M8.8 19h6.4", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "pine",
+      "label": "松树",
+      "category": "nature",
+      "keywords": "tree forest evergreen wood 自然",
+      "shapes": [
+        ["path", { "d": "M12 4.6 7.5 10.6h2.2L6.2 15.6h11.6l-3.5-5h2.2Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 15.6v3.8M9.8 19.4h4.4", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "flower",
+      "label": "花朵",
+      "category": "nature",
+      "keywords": "blossom petal bloom spring 自然 花",
+      "shapes": [
+        ["circle", { "cx": 12, "cy": 7.5, "r": 2.4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.4 }],
+        ["circle", { "cx": 16.3, "cy": 10.6, "r": 2.4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.4 }],
+        ["circle", { "cx": 14.7, "cy": 15.6, "r": 2.4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.4 }],
+        ["circle", { "cx": 9.3, "cy": 15.6, "r": 2.4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.4 }],
+        ["circle", { "cx": 7.7, "cy": 10.6, "r": 2.4, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.4 }],
+        ["circle", { "cx": 12, "cy": 12, "r": 2, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "cactus",
+      "label": "仙人掌",
+      "category": "nature",
+      "keywords": "desert resilient plant arid 自然",
+      "shapes": [
+        ["path", { "d": "M12 5.4v13.8M12 13H8.6a2 2 0 0 1-2-2V9.2M12 11.4h3.4a2 2 0 0 0 2-2V8", "stroke": "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }],
+        ["path", { "d": "M8.2 19.2h7.6", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "mushroom",
+      "label": "蘑菇",
+      "category": "nature",
+      "keywords": "fungi forest toadstool cute 自然",
+      "shapes": [
+        ["path", { "d": "M5.2 12.6a6.8 6.8 0 0 1 13.6 0Z", "fill": "currentColor", "fill-opacity": 0.18, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M9.6 12.6v4.6a2.4 2.4 0 0 0 4.8 0v-4.6", "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["circle", { "cx": 9.8, "cy": 9.3, "r": 1, "fill": "currentColor" }],
+        ["circle", { "cx": 14.3, "cy": 9.8, "r": 0.9, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "mountain",
+      "label": "山峰",
+      "category": "nature",
+      "keywords": "peak summit alpine climb 自然 山",
+      "shapes": [
+        ["path", { "d": "M4.2 18.2 9.8 7.4l4 6.6 2.2-3.4 3.8 7.6Z", "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "m8 10.9 1.8 1.2 1.8-1.2", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "clover",
+      "label": "四叶草",
+      "category": "nature",
+      "keywords": "lucky fortune four leaf 自然",
+      "shapes": [
+        ["circle", { "cx": 9.3, "cy": 9.3, "r": 2.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 14.7, "cy": 9.3, "r": 2.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 9.3, "cy": 14.7, "r": 2.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["circle", { "cx": 14.7, "cy": 14.7, "r": 2.7, "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.5 }],
+        ["path", { "d": "M12 15.8c0 2 .6 3.1 2 3.7", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "acorn",
+      "label": "橡果",
+      "category": "nature",
+      "keywords": "nut oak seed autumn 自然",
+      "shapes": [
+        ["path", { "d": "M6.2 10.8a5.8 5.8 0 0 1 11.6 0Z", "fill": "currentColor", "fill-opacity": 0.28, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M7.6 10.8v2.4c0 3.1 2 5.4 4.4 6 2.4-.6 4.4-2.9 4.4-6v-2.4", "fill": "currentColor", "fill-opacity": 0.12, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 5V3.8", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "shell",
+      "label": "贝壳",
+      "category": "nature",
+      "keywords": "scallop ocean beach pearl 自然",
+      "shapes": [
+        ["path", { "d": "M5 13.5a7 7 0 0 1 14 0c0 2.5-2.6 4.2-4.8 4.8h-4.4C7.6 17.7 5 16 5 13.5Z", "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M12 18.2V6.8M11.2 18.2 7.5 8.5M12.8 18.2l3.7-9.7", "stroke": "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "opacity": 0.7 }]
+      ]
+    },
+    {
+      "id": "crown",
+      "label": "王冠",
+      "category": "life",
+      "keywords": "king queen leader vip 器物 皇冠",
+      "shapes": [
+        ["path", { "d": "M4.8 17.4 6 8.6l4 3.4 2-4.8 2 4.8 4-3.4 1.2 8.8Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M5.5 19.4h13", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "gem",
+      "label": "宝石",
+      "category": "life",
+      "keywords": "diamond crystal jewel value 器物 钻石",
+      "shapes": [
+        ["path", { "d": "M7.6 6.2h8.8l3 4.2L12 19 4.6 10.4Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M4.8 10.4h14.4M9.4 6.2 8.8 10.4 12 19M14.6 6.2l.6 4.2L12 19", "stroke": "currentColor", "stroke-width": 1.3, "opacity": 0.7 }]
+      ]
+    },
+    {
+      "id": "trophy",
+      "label": "奖杯",
+      "category": "life",
+      "keywords": "award win champion goal 器物",
+      "shapes": [
+        ["path", { "d": "M7.6 5.6h8.8v4.8a4.4 4.4 0 0 1-8.8 0Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6 }],
+        ["path", { "d": "M7.6 7.4H5.2v2a2.4 2.4 0 0 0 2.4 2.4M16.4 7.4h2.4v2a2.4 2.4 0 0 1-2.4 2.4M12 14.8v3.6M8.6 18.8h6.8", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "coffee",
+      "label": "咖啡",
+      "category": "life",
+      "keywords": "mug tea cafe daily morning 器物",
+      "shapes": [
+        ["path", { "d": "M5.5 9.6h10.2v5.4a4.2 4.2 0 0 1-4.2 4.2H9.7a4.2 4.2 0 0 1-4.2-4.2Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M15.7 10.8h1.8a2.2 2.2 0 0 1 0 4.4h-1.8M8.5 6.8v-1.6M11.8 6.8v-2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "hourglass",
+      "label": "沙漏",
+      "category": "life",
+      "keywords": "timer schedule cron time 器物 定时",
+      "shapes": [
+        ["path", { "d": "M7 5.2h10M7 18.8h10M8.2 5.2v2.4a3.8 3.8 0 0 0 3.8 3.8 3.8 3.8 0 0 0 3.8-3.8V5.2M8.2 18.8v-2.4a3.8 3.8 0 0 1 3.8-3.8 3.8 3.8 0 0 1 3.8 3.8v2.4", "fill": "currentColor", "fill-opacity": 0.13, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }]
+      ]
+    },
+    {
+      "id": "bell",
+      "label": "铃铛",
+      "category": "life",
+      "keywords": "alarm remind alert ping 器物 提醒",
+      "shapes": [
+        ["path", { "d": "M12 5.2a4.8 4.8 0 0 0-4.8 4.8v3.6L5.5 16h13l-1.7-2.4V10A4.8 4.8 0 0 0 12 5.2Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M10.2 18.2a2 2 0 0 0 3.6 0", "stroke": "currentColor", "stroke-width": 1.6, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "ghost",
+      "label": "幽灵",
+      "category": "life",
+      "keywords": "spirit spooky fun phantom 器物",
+      "shapes": [
+        ["path", { "d": "M6.5 11.2a5.5 5.5 0 0 1 11 0v7.4l-2.2-1.6-2.2 1.6-1.1-.8-1.1.8-2.2-1.6-2.2 1.6Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["circle", { "cx": 10, "cy": 11.2, "r": 1.15, "fill": "currentColor" }],
+        ["circle", { "cx": 14, "cy": 11.2, "r": 1.15, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "alien",
+      "label": "外星人",
+      "category": "life",
+      "keywords": "invader arcade retro pixel 器物",
+      "shapes": [
+        ["path", { "d": "M7 6.8 9 9.2M17 6.8 15 9.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["path", { "d": "M5.5 11.2a3.2 3.2 0 0 1 3.2-2.4h6.6a3.2 3.2 0 0 1 3.2 2.4l.7 3.6H4.8Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["rect", { "x": 8.6, "y": 11.1, "width": 1.8, "height": 1.8, "rx": 0.4, "fill": "currentColor" }],
+        ["rect", { "x": 13.6, "y": 11.1, "width": 1.8, "height": 1.8, "rx": 0.4, "fill": "currentColor" }],
+        ["path", { "d": "M7.5 14.8v2.7M10.5 14.8v2M13.5 14.8v2M16.5 14.8v2.7", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    },
+    {
+      "id": "gamepad",
+      "label": "手柄",
+      "category": "life",
+      "keywords": "game play controller fun 器物 游戏",
+      "shapes": [
+        ["path", { "d": "M6.8 8.5h10.4a3.2 3.2 0 0 1 3.1 2.7l.5 3.6a2.3 2.3 0 0 1-3.9 1.9l-2-1.8H9.1l-2 1.8a2.3 2.3 0 0 1-3.9-1.9l.5-3.6A3.2 3.2 0 0 1 6.8 8.5Z", "fill": "currentColor", "fill-opacity": 0.15, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M8.2 10.6v2.8M6.8 12h2.8", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }],
+        ["circle", { "cx": 15.2, "cy": 11.3, "r": 0.9, "fill": "currentColor" }],
+        ["circle", { "cx": 17, "cy": 12.7, "r": 0.9, "fill": "currentColor" }]
+      ]
+    },
+    {
+      "id": "paperplane",
+      "label": "纸飞机",
+      "category": "life",
+      "keywords": "send mail relay message 器物 传话",
+      "shapes": [
+        ["path", { "d": "M19.2 5.2 4.6 11.2l5.6 2.2 2.2 5.6Z", "fill": "currentColor", "fill-opacity": 0.16, "stroke": "currentColor", "stroke-width": 1.6, "stroke-linejoin": "round" }],
+        ["path", { "d": "M10.2 13.4 19.2 5.2", "stroke": "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" }]
+      ]
+    }
+  ]
+}

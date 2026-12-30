@@ -57,18 +57,28 @@ async function session(request, path = '/') {
 
 test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t => {
   const { request, auth } = await fixture(t)
-  for (const path of ['/', '/sidebar', '/app.js', '/bot-files.js', '/app.css', '/assets/logo.svg']) {
+  for (const path of ['/', '/sidebar', '/mascots.js', '/bot-files.js', '/app.js', '/app.css', '/assets/logo.svg']) {
     const page = await request(path, 'GET', undefined, {})
     assert.equal(page.status, 200)
     assert.equal(page.headers.get('cache-control'), 'no-store, max-age=0')
     const body = await page.text()
     if (path === '/' || path === '/sidebar') {
-      for (const file of ['/app.js', '/bot-files.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
+      for (const file of ['/mascots.js', '/bot-files.js', '/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
       assert.ok(!body.includes('innerHTML'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
     }
+    if (path === '/mascots.js') {
+      assert.ok(body.startsWith('window.AGY_BOT_MASCOTS = '))
+      const payload = JSON.parse(body.slice('window.AGY_BOT_MASCOTS = '.length).replace(/;\s*$/, ''))
+      assert.equal(payload.mascots.length, 100)
+      assert.equal(payload.categories.length, 10)
+      for (const id of ['visor', 'radar', 'owl', 'prism', 'core', 'bolt']) assert.ok(payload.mascots.some(item => item.id === id))
+      assert.equal(new Set(payload.mascots.map(item => item.id)).size, 100)
+    }
     if (path === '/app.js') {
       assert.doesNotMatch(body, /innerHTML/)
+      assert.doesNotMatch(body, /inlinePattern\.lastIndex/)
+      assert.match(body, /new RegExp\(INLINE_PATTERN_SOURCE,\s*'g'\)/)
       assert.ok(body.includes('dataset.theme'))
       assert.ok(body.includes('renderMarkdown'))
       assert.ok(body.includes('md-table'))
@@ -139,6 +149,45 @@ test('通讯录和顶栏仅在运行中或有未读时提示，接收跨分身�
   assert.ok(!/\b(?:idle|online)[-_]?(?:dot|indicator)|(?:background|color):\s*(?:green|lime)\b/i.test(html + script + styles))
 })
 
+test('新版头像绘制全部 100 种 SVG，分身运行和未读指示可同时出现，空闲时无圆点', async t => {
+  const { runInNewContext } = await import('node:vm')
+  const { request } = await fixture(t)
+  const catalog = await (await request('/mascots.js')).text()
+  const script = await (await request('/app.js')).text()
+  const start = script.indexOf('const SVG_NS =')
+  const end = script.indexOf('const csrf =')
+  assert.ok(start > 0 && end > start)
+  class Node {
+    children = []
+    attrs = {}
+    style = {}
+    constructor(tag, ns) { this.tag = tag; this.ns = ns }
+    append(...children) { this.children.push(...children) }
+    setAttribute(key, value) { this.attrs[key] = String(value) }
+  }
+  const document = {
+    createElement: tag => new Node(tag),
+    createElementNS: (ns, tag) => new Node(tag, ns),
+    createTextNode: text => Object.assign(new Node('#text'), { textContent: text })
+  }
+  const page = { document, Node, window: {} }
+  runInNewContext(catalog + '\n' + script.slice(start, end), page)
+  const shapes = new Set()
+  for (const item of page.window.AGY_BOT_MASCOTS.mascots) {
+    const avatar = page.createAvatar({ name: '测试', mascot: item.id, color: '#fb7185' })
+    const [svg] = avatar.children
+    assert.equal(svg.ns, 'http://www.w3.org/2000/svg')
+    assert.equal(svg.tag, 'svg')
+    assert.match(avatar.style.cssText, /#fb7185/)
+    shapes.add(JSON.stringify(svg.children.map(n => [n.tag, n.attrs])))
+  }
+  assert.equal(shapes.size, 100)
+  assert.equal(page.botIndicators({ status: 'idle', unreadCount: 0 }).length, 0)
+  const [pulse, badge] = page.botIndicators({ status: 'running', unreadCount: 3 })
+  assert.match(pulse.className, /pulse/)
+  assert.equal(badge.textContent, 3)
+})
+
 test('两入口首屏右栏收起，宽屏保存开关，窄分屏使用切换器与抽屉', async t => {
   const { request } = await fixture(t)
   for (const path of ['/', '/sidebar']) {
@@ -153,6 +202,7 @@ test('两入口首屏右栏收起，宽屏保存开关，窄分屏使用切换�
   assert.match(script, /localStorage\.setItem/)
   const styles = await (await request('/app.css')).text()
   assert.match(styles, /@media \(width < 900px\)/)
+  assert.match(styles, /\.app-shell\s*\{[^}]*color:\s*var\(--ab-text\)/)
   assert.match(styles, /color-mix\(in srgb, var\(--text\) (?:7[2-9]|8[0-2])%, var\(--bg\)\)/)
 })
 
@@ -319,7 +369,7 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
   const { runInNewContext } = await import('node:vm')
   const source = readFileSync(new URL('../sidecars/panel/public/app.js', import.meta.url), 'utf8')
   const start = source.indexOf('function safeExternalUrl(')
-  const end = source.indexOf('function appendMessage(')
+  const end = source.indexOf('function formatTime(')
   assert.ok(start > 0 && end > start, '未找到 renderMarkdown 源码区段')
 
   let nodeCount = 0
@@ -335,7 +385,12 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
   const sandbox = {
     URL,
     document: { createTextNode: text => makeNode('#text', text) },
-    element: (tag, text = '') => makeNode(tag, text),
+    el: (tag, attrs = {}, ...children) => {
+      const node = Object.assign(makeNode(tag, attrs?.text ?? ''), attrs)
+      node.append(...children)
+      return node
+    },
+    svgIcon: name => makeNode('svg', name),
     navigator: {},
     setTimeout,
     notify: () => {}
@@ -344,7 +399,7 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
 
   const samples = [
     '距离上一份早报一个小时，**又有 3 条新合并的技术更新**，参考 [**官方公告**](https://example.com/a) 和 ~~旧方案~~ 与 *斜体*。',
-    '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~'
+    '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~\n\n```js\nconst ok = true\n```'
   ]
   function render(md) {
     nodeCount = 0

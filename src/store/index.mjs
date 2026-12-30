@@ -6,6 +6,7 @@ import { appendMessage, openDatabase, recallMemories, safeRollback, search, sync
 import { validatePlan } from '../scheduler/config.mjs'
 import { autoBotId } from '../host-sync/names.mjs'
 import { createMessageQueue } from './message-queue.mjs'
+import { MASCOT_SET } from '../mascots.mjs'
 
 export { getDataDir, redactSecrets }
 
@@ -20,7 +21,6 @@ const seed = {
   memoryDoc: '巡检报告优先列出失败的测试和对应日志。\n\n构建成功不代表部署完成，需分别核实。'
 }
 
-const MASCOTS = ['visor', 'radar', 'owl', 'prism', 'core', 'bolt']
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 function tidyConfig(value = { on: true, every: 'night', at: '03:00' }) {
@@ -38,7 +38,7 @@ function botConfig(input, current, now = new Date().toISOString()) {
   const color = string(data.color ?? '').toLowerCase()
   check(['read-only', 'workspace-write', 'full-access'].includes(permissionMode), '权限档位无效')
   check(Array.isArray(mountedSkills), '挂载技能应为数组')
-  check(!mascot || MASCOTS.includes(mascot), '头像造型无效')
+  check(!mascot || MASCOT_SET.has(mascot), '头像造型无效')
   check(!color || COLOR_RE.test(color), '头像配色无效')
   const name = string(data.name, true).trim()
   return {

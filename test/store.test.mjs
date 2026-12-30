@@ -8,6 +8,8 @@ import { saveJson } from '../src/store/files.mjs'
 import { safeRollback } from '../src/store/database.mjs'
 import { recordRun } from '../src/scheduler/history.mjs'
 import { Store, compileBotContext, getDataDir, redactSecrets } from '../src/store/index.mjs'
+import { MASCOTS, MASCOT_CATEGORIES } from '../src/mascots.mjs'
+import { companionLogoSvg } from '../src/host-sync/names.mjs'
 
 function fixture(t) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-store-'))
@@ -59,6 +61,18 @@ test('分身 CRUD 只接收安全字段，拒绝路径穿越与软链接', t => 
   assert.throws(() => store.updateBot(id, { id: 'ci-bot' }), /标识/)
   assert.throws(() => store.updateBot(id, { mascot: 'dragon' }), /造型/)
   assert.throws(() => store.updateBot(id, { color: 'red' }), /配色/)
+  assert.equal(MASCOTS.length, 100)
+  assert.equal(MASCOT_CATEGORIES.length, 10)
+  assert.equal(new Set(MASCOTS.map(item => item.id)).size, 100)
+  assert.equal(new Set(MASCOTS.map(item => item.label)).size, 100)
+  assert.equal(new Set(MASCOTS.map(item => JSON.stringify(item.shapes))).size, 100)
+  for (const item of [MASCOTS[0], MASCOTS[16], MASCOTS[49], MASCOTS[99]]) {
+    const saved = store.updateBot(id, { mascot: item.id, color: '#22d3ee' })
+    assert.equal(saved.mascot, item.id)
+    const svg = companionLogoSvg(saved)
+    assert.match(svg, /^<svg xmlns=/)
+    assert.ok(svg.includes('#22d3ee'))
+  }
   const patch = { name: '编辑', engine: 'codex', permissionMode: 'workspace-write', defaultCwd: 'docs', mascot: 'radar', color: '#38bdf8' }
   const updated = store.updateBot(id, patch)
   assert.deepEqual(store.getBot(id), { ...bot, ...patch, updatedAt: updated.updatedAt })
