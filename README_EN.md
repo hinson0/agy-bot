@@ -81,7 +81,7 @@ The bottom of the left rail displays the current plugin version (and mirrors a c
 
 - Background checks fail silently when offline, rate-limited, or before any Release is published; clicking 重新检查 (Check now) in the dialog shows readable feedback.
 - The update dialog shows Release notes, an auto-check toggle, and a skip-this-version action (which re-alerts when a newer release arrives); on failure it displays the error and a copy-command button.
-- Before applying an update, the workspace checks for active tasks (running turns, routines, memory tidy-ups, in-flight relays, or non-empty queues) and local `.git` source installs, requiring explicit confirmation when either applies.
+- Before applying an update, the workspace checks for active tasks (running turns, routines, memory tidy-ups, in-flight relays, or non-empty queues) and local source installs (worktrees, feature branches, unpushed commits, or non-official remotes), requiring explicit confirmation when either applies.
 - A detached updater process outside the Sidecar lifecycle runs disable, reinstall from the official repository, and re-enable (falling back to re-enabling on install failure and recording the error), while the UI polls and reloads automatically once ready.
 
 ## Data and permissions

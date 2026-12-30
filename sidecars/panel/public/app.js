@@ -2786,7 +2786,7 @@ function buildUpdateWarnings(snap) {
     warnings.push(`当前有任务正在运行：${snap.busy.reasons.join('，')}${botsText}。立即更新将中断当前任务并重启插件。`)
   }
   if (snap?.isLocalSource) {
-    warnings.push('检测到当前插件来自本地源码目录（含 .git）。一键更新将从 GitHub 重新安装并覆盖本地开发版。')
+    warnings.push('检测到当前插件来自本地开发分支或非官方源码目录。一键更新将从 GitHub 重新安装并覆盖本地开发版。')
   }
   return warnings
 }

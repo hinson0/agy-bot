@@ -105,9 +105,69 @@ function parseRepo(repoInput) {
   }
 }
 
-function defaultIsLocalSource(pluginRoot = PLUGIN_ROOT) {
+function readGitRef(gitDir, ref) {
   try {
-    return Boolean(lstatSync(join(pluginRoot, '.git'), { throwIfNoEntry: false }))
+    return readFileSync(join(gitDir, ...ref.split('/')), 'utf8').trim()
+  } catch { /* 回退到 packed-refs */ }
+  try {
+    const packed = readFileSync(join(gitDir, 'packed-refs'), 'utf8')
+    for (const line of packed.split(/\r?\n/)) {
+      if (!line || line.startsWith('#') || line.startsWith('^')) continue
+      const [sha, name] = line.trim().split(/\s+/)
+      if (name === ref && sha) return sha
+    }
+  } catch { /* 无 packed-refs 时忽略 */ }
+  return null
+}
+
+function parseOriginUrl(gitDir) {
+  try {
+    const config = readFileSync(join(gitDir, 'config'), 'utf8')
+    let inOrigin = false
+    for (const rawLine of config.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#') || line.startsWith(';')) continue
+      if (line.startsWith('[')) {
+        inOrigin = /^\[remote\s+"origin"\]$/i.test(line)
+        continue
+      }
+      if (inOrigin) {
+        const match = /^url\s*=\s*(.+)$/i.exec(line)
+        if (match) return match[1].trim()
+      }
+    }
+  } catch { /* 无法读取 config 时视为非官方源 */ }
+  return ''
+}
+
+function normalizeGitHubUrl(raw) {
+  const ssh = /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/i.exec(raw)
+  if (ssh) return `https://github.com/${ssh[1]}/${ssh[2]}`.toLowerCase()
+  const https = REPO_RE.exec(raw)
+  if (https) return `https://github.com/${https[1]}/${https[2]}`.toLowerCase()
+  return ''
+}
+
+// 仅在 worktree、非官方远端、开发分支或本地提交偏离 origin 时判为本地源码，避免官方 git clone 误报。
+export function detectLocalSource(pluginRoot = PLUGIN_ROOT, expectedRepoUrl = DEFAULT_REPO_URL) {
+  try {
+    const gitPath = join(pluginRoot, '.git')
+    const stat = lstatSync(gitPath, { throwIfNoEntry: false })
+    if (!stat) return false
+    if (!stat.isDirectory()) return true
+    const expected = normalizeGitHubUrl(expectedRepoUrl)
+    const origin = normalizeGitHubUrl(parseOriginUrl(gitPath))
+    if (!origin || origin !== expected) return true
+    const head = readFileSync(join(gitPath, 'HEAD'), 'utf8').trim()
+    if (head.startsWith('ref:')) {
+      const ref = head.slice(4).trim()
+      const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ''
+      if (!['main', 'master'].includes(branch)) return true
+      const localSha = readGitRef(gitPath, ref)
+      const remoteSha = readGitRef(gitPath, `refs/remotes/origin/${branch}`)
+      if (localSha && remoteSha && localSha !== remoteSha) return true
+    }
+    return false
   } catch (error) {
     console.warn('[Agy Bot] 探测本地源码标记失败', errorCode(error))
     return false
@@ -256,7 +316,7 @@ export function createPluginUpdater({
   env = process.env,
   pluginRoot = PLUGIN_ROOT,
   pluginMeta = loadDefaultPluginMeta(pluginRoot),
-  isLocalSource = () => defaultIsLocalSource(pluginRoot),
+  isLocalSource,
   getBusySummary = emptyBusy,
   ports = {},
   options = {},
@@ -268,6 +328,7 @@ export function createPluginUpdater({
   check(Number.isFinite(intervalMs) && intervalMs > 0, 'intervalMs 必须为正有限数值')
 
   const repo = parseRepo(pluginMeta.repository)
+  const checkLocalSource = isLocalSource ?? (() => detectLocalSource(pluginRoot, repo.repoUrl))
   const pluginName = pluginMeta.name || 'agy-bot'
   const currentVersion = parseSemver(pluginMeta.version)?.raw ?? String(pluginMeta.version || '0.0.0')
   const installCommand = `agy plugin install ${repo.repoUrl}`
@@ -356,7 +417,7 @@ export function createPluginUpdater({
 
   function getSnapshot() {
     const busy = getBusySummary()
-    const localSource = Boolean(isLocalSource())
+    const localSource = Boolean(checkLocalSource())
     const lastResult = readUpdateResult()
     const applying = lastResult?.status === 'running'
     const hasUpdate = hasNewerVersion(state.latestRelease)
@@ -604,7 +665,7 @@ export function createPluginUpdater({
       warnings.push(`当前有任务正在运行：${snap.busy.reasons.join('，')}${botsText}。立即更新将中断当前任务并重启插件。`)
     }
     if (snap.isLocalSource) {
-      warnings.push('检测到当前插件来自本地源码目录（含 .git）。一键更新将从 GitHub 重新安装并覆盖本地开发版。')
+      warnings.push('检测到当前插件来自本地开发分支或非官方源码目录。一键更新将从 GitHub 重新安装并覆盖本地开发版。')
     }
 
     if (requireBusyConfirm || requireLocalSourceConfirm) {

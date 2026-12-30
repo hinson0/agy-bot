@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { get } from 'node:http'
@@ -9,6 +9,8 @@ import { EventEmitter, once } from 'node:events'
 import { createPanelServer } from '../src/server/index.mjs'
 import { createSseAdapter } from '../src/server/streams.mjs'
 import { createEventHub } from '../src/workbench/event-hub.mjs'
+
+const { version: pluginVersion } = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'))
 
 async function fixture(t, token = randomUUID(), runTurn = async () => ({ text: '测试回复' })) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-server-'))
@@ -65,7 +67,7 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
     assert.equal(page.headers.get('cache-control'), 'no-store, max-age=0')
     const body = await page.text()
     if (path === '/' || path === '/sidebar') {
-      for (const file of ['/mascots.js', '/bot-files.js', '/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
+      for (const file of ['/mascots.js', '/bot-files.js', '/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=' + pluginVersion))
       assert.ok(!body.includes('innerHTML'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
     }
@@ -251,7 +253,7 @@ test('独立运行无需宿主令牌，浏览器通过 CSRF 和会话操作', as
   assert.equal((await request('/api/bootstrap', 'GET', undefined, { Origin: 'null' })).status, 403)
   const data = await api('/bootstrap', 'GET', undefined, credentials)
   assert.equal(data.csrfToken, credentials['X-Agy-Bot-Csrf'])
-  assert.equal(data.version, '0.1.0')
+  assert.equal(data.version, pluginVersion)
   assert.equal(data.bots[0].id, 'ci-bot')
   assert.deepEqual(data.availableSkills, [])
   assert.equal((await request('/api/bots', 'POST', {}, {})).status, 401)

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Store } from '../src/store/index.mjs'
-import { compareSemver, createPluginUpdater, parseSemver } from '../src/workbench/updater.mjs'
+import { compareSemver, createPluginUpdater, detectLocalSource, parseSemver } from '../src/workbench/updater.mjs'
 
 const execFileAsync = promisify(execFile)
 const runnerPath = new URL('../src/workbench/update-runner.mjs', import.meta.url).pathname
@@ -587,6 +587,47 @@ process.exit(0);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('detectLocalSource：官方干净 clone 不误报，worktree/开发分支/未推提交/非官方远端准确判为本地源码', () => {
+  const root = tempDir('agy-local-src-')
+  const repoUrl = 'https://github.com/hinson0/agy-bot'
+  try {
+    // 1. 无 .git 目录（压缩包安装）→ false
+    assert.equal(detectLocalSource(root, repoUrl), false)
+
+    // 2. worktree 安装（.git 是文件）→ true
+    const wtDir = join(root, 'wt')
+    mkdirSync(wtDir, { recursive: true })
+    writeFileSync(join(wtDir, '.git'), 'gitdir: /some/repo/.git/worktrees/feat\n')
+    assert.equal(detectLocalSource(wtDir, repoUrl), true)
+
+    // 3. 官方干净 clone（.git 目录 + 官方 origin + main 与 origin/main 同 SHA）→ false
+    const cleanDir = join(root, 'clean')
+    mkdirSync(join(cleanDir, '.git', 'refs', 'heads'), { recursive: true })
+    mkdirSync(join(cleanDir, '.git', 'refs', 'remotes', 'origin'), { recursive: true })
+    writeFileSync(join(cleanDir, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/hinson0/agy-bot.git\n')
+    writeFileSync(join(cleanDir, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    writeFileSync(join(cleanDir, '.git', 'refs', 'heads', 'main'), 'abc123\n')
+    writeFileSync(join(cleanDir, '.git', 'refs', 'remotes', 'origin', 'main'), 'abc123\n')
+    assert.equal(detectLocalSource(cleanDir, repoUrl), false)
+
+    // 4. 官方 origin 但在 main 上有本地未推提交 → true
+    writeFileSync(join(cleanDir, '.git', 'refs', 'heads', 'main'), 'def456\n')
+    assert.equal(detectLocalSource(cleanDir, repoUrl), true)
+
+    // 5. 处于开发分支 → true
+    writeFileSync(join(cleanDir, '.git', 'HEAD'), 'ref: refs/heads/feat-x\n')
+    assert.equal(detectLocalSource(cleanDir, repoUrl), true)
+
+    // 6. 非官方远端（fork 或本地路径）→ true
+    writeFileSync(join(cleanDir, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    writeFileSync(join(cleanDir, '.git', 'refs', 'heads', 'main'), 'abc123\n')
+    writeFileSync(join(cleanDir, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/other/agy-bot.git\n')
+    assert.equal(detectLocalSource(cleanDir, repoUrl), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
