@@ -29,6 +29,12 @@ export function openDatabase(path, { initialize = true } = {}) {
       role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id);
+    CREATE TABLE IF NOT EXISTS message_queue (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, bot_id TEXT NOT NULL,
+      content TEXT NOT NULL, mentions TEXT NOT NULL, hop_count INTEGER NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS queue_order ON message_queue(bot_id, seq);
     CREATE TABLE IF NOT EXISTS outbox (
       id TEXT PRIMARY KEY, source_bot_id TEXT, target_type TEXT NOT NULL, target_id TEXT NOT NULL,
       title TEXT NOT NULL, message TEXT NOT NULL, hop_count INTEGER NOT NULL,
@@ -53,6 +59,9 @@ export function openDatabase(path, { initialize = true } = {}) {
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
   const runColumns = new Set(db.prepare('PRAGMA table_info(routine_runs)').all().map(column => column.name))
+  if (!db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'interrupted')) {
+    db.exec('ALTER TABLE messages ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0')
+  }
   for (const column of ['status', 'started_at', 'finished_at', 'webhook_status', 'webhook_detail']) {
     if (!runColumns.has(column)) db.exec('ALTER TABLE routine_runs ADD COLUMN ' + column + ' TEXT')
   }
@@ -200,6 +209,7 @@ export function appendMessage(db, botId, input, role = 'user') {
   db.prepare('INSERT OR IGNORE INTO threads VALUES(?,?)').run(randomUUID(), botId)
   const { id: thread } = db.prepare('SELECT id FROM threads WHERE bot_id=?').get(botId)
   const message = { id: randomUUID(), role, content, createdAt: new Date().toISOString() }
-  db.prepare('INSERT INTO messages VALUES(?,?,?,?,?)').run(message.id, thread, message.role, content, message.createdAt)
+  db.prepare('INSERT INTO messages(id,thread_id,role,content,created_at) VALUES(?,?,?,?,?)')
+    .run(message.id, thread, message.role, content, message.createdAt)
   return message
 }

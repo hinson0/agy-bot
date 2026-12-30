@@ -11,7 +11,7 @@ export { parseCron }
 export function createScheduler({
   store, engine, env = process.env, routineIo = {},
   nowFn, runTurnFn, execFileFn, fetchFn,
-  onEvent = () => {}, onUpdate = () => {}
+  onEvent = () => {}, onUpdate = () => {}, onIdle = () => {}
 }) {
   const clock = routineIo.now ?? nowFn ?? Date.now
   const precheckExec = routineIo.execFile ?? execFileFn
@@ -73,7 +73,10 @@ export function createScheduler({
       const sending = postWebhook(plan.webhookUrl, run, bot.name, plan.name)
         .catch(error => console.warn('[Agy Bot] 无法更新 Webhook 记录', run.id, redactSecrets(String(error?.code ?? error?.name ?? 'Error'))))
       webhooks.set(sending, bot.id)
-      sending.finally(() => webhooks.delete(sending))
+      sending.finally(() => {
+        webhooks.delete(sending)
+        if (!busy(bot.id)) onIdle(bot.id)
+      })
     }
     return run
   }
@@ -149,7 +152,10 @@ export function createScheduler({
       store.db.prepare('UPDATE meta SET value=? WHERE key=?')
         .run(String(started.getTime()), keyFor(botId, scheduleId, 'tick'))
       return execute(store.getBot(botId), plan, started.toISOString(), false)
-    }).finally(() => jobs.delete(key))
+    }).finally(() => {
+      jobs.delete(key)
+      if (!busy(botId)) onIdle(botId)
+    })
     jobs.set(key, job)
     return job
   }

@@ -295,8 +295,7 @@ function botApi(path, method, data) {
 }
 
 function controls() {
-  $('#send').hidden = !bot || Boolean(running)
-  $('#send').disabled = !connected || saving || Boolean(running)
+  $('#send').disabled = !connected || saving
   $('#stop').hidden = !running
   $('#runtime').disabled = saving
 }
@@ -656,6 +655,7 @@ function appendMessage(message) {
     box.className = 'md-body'
     renderMarkdown(box, message.content)
     item.append(box)
+    if (message.interrupted) item.append(element('small', '加塞前的回复片段'))
   } else {
     item.append(element('div', message.content))
   }
@@ -824,7 +824,16 @@ function connectStream() {
       renderContacts()
       return
     }
-    if (event.type === 'receipt') return data.message && appendMessage(data.message)
+    if (event.type === 'queue') {
+      renderQueue(data.queue)
+      if (data.error) notify(data.error)
+      return
+    }
+    if (event.type === 'receipt') {
+      if (data.message) appendMessage(data.message)
+      if (draft) $('#messages').append(draft)
+      return
+    }
     if (event.type !== 'status' && running !== data.runId) return
     switch (event.type) {
       case 'status':
@@ -834,6 +843,7 @@ function connectStream() {
         bot.status = data.status
         if (Array.isArray(data.messages)) {
           renderMessages(data.messages)
+          renderQueue(data.queue)
           data.botStates?.forEach(updateBotState)
           // 快照到达时订阅已生效，连线前刚完成的回复也已展示。
           if (bot.unreadCount > 0) botApi('/mark-read', 'POST').catch(error => notify(error.message))
@@ -890,7 +900,7 @@ function connectStream() {
   }
   if (token || window.sidecar?.fetch) return openHostStream()
   events = new EventSource('/api' + path)
-  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 function updateBotState({ botId, status, unreadCount }) {
@@ -922,6 +932,7 @@ async function selectBot(item) {
   $('#first').hidden = Boolean(bot)
   toggleRuntime(false)
   $('#composer').reset()
+  renderQueue([])
   resetMentions()
   const [detail, chat, notes, catalog, plans] = results
   if (bot) Object.assign(bot, detail.bot)
@@ -1086,12 +1097,90 @@ document.addEventListener('pointerdown', event => {
   if (event.target !== composerInput && !targetList.contains(event.target)) closeTargets()
 })
 
+function queueButton(title, action) {
+  const button = element('button', title)
+  button.type = 'button'
+  on(button, 'click', action)
+  return button
+}
+
+function editQueueRow(row, item, path) {
+  const form = element('form')
+  const input = element('textarea')
+  input.setAttribute('aria-label', '编辑待发消息')
+  input.rows = 2
+  input.required = true
+  input.value = item.content
+  const refs = [...item.mentions]
+  const actions = element('div')
+  const save = element('button', '保存')
+  save.className = 'primary'
+  function cancel() {
+    form.remove()
+    row.querySelector('div').hidden = false
+    row.querySelector('button').focus()
+  }
+  for (const ref of item.mentions) {
+    const remove = queueButton('@' + ref.targetId + ' ×', () => {
+      refs.splice(refs.indexOf(ref), 1)
+      remove.remove()
+    })
+    remove.title = '移除引用'
+    actions.append(remove)
+  }
+  actions.append(queueButton('取消', cancel), save)
+  form.append(input, actions)
+  on(form, 'submit', async () => {
+    await botApi(path, 'PATCH', { content: input.value, mentions: refs })
+    if (form.isConnected) cancel()
+  })
+  input.onkeydown = event => {
+    if (event.isComposing) return
+    if (event.key === 'Escape') cancel()
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      form.requestSubmit()
+    }
+  }
+  row.querySelector('div').hidden = true
+  row.append(form)
+  input.focus()
+}
+
+function renderQueue(queue = []) {
+  $('#queueTray').hidden = !queue.length
+  $('#queueCount').textContent = '待发队列 · ' + queue.length
+  const list = $('#queueItems')
+  // 保留尚未变化的行和编辑焦点。已出队或被其他窗口修改的行以服务端为准。
+  const pending = new Map(queue.map(item => [item.id, item]))
+  for (const row of [...list.children]) {
+    if (pending.get(row.dataset.id)?.updatedAt !== row.dataset.updatedAt) row.remove()
+  }
+  queue.forEach((item, index) => {
+    if (list.children[index]?.dataset.id === item.id) return
+    const row = element('li')
+    row.dataset.id = item.id
+    row.dataset.updatedAt = item.updatedAt
+    const path = '/queue/' + encodeURIComponent(item.id)
+    const line = element('div')
+    const refs = item.mentions.map(ref => (ref.mode === 'relay' || ref.relayMessage ? '传话 ' : '') + '@' + ref.targetId)
+    const preview = element('span', [...refs, item.content].join(' '))
+    preview.title = preview.textContent
+    line.append(preview,
+      queueButton('加塞', () => botApi(path + '/steer', 'POST')),
+      queueButton('编辑', () => editQueueRow(row, item, path)),
+      queueButton('移除', () => botApi(path, 'DELETE')))
+    row.append(line)
+    list.insertBefore(row, list.children[index] || null)
+  })
+}
+
 submit('#composer', async ({ content }, form) => {
-  if (running || saving || !connected) return
+  if (saving || !connected) return
   const active = bot
   const selected = [...mentions.values()].map(({ type, id, mode }) => ({ type, id, mode }))
   const relay = selected.some(target => target.mode === 'relay')
-  if (relay) progress('正在投递…')
+  if (relay && !running) progress('正在投递…')
   let result
   try {
     result = await botApi('/messages', 'POST', { content, stream: true, mentions: selected })
@@ -1101,7 +1190,7 @@ submit('#composer', async ({ content }, form) => {
   if (active !== bot) return
   if (form.elements.content.value === content) form.elements.content.value = ''
   resetMentions()
-  if (result.userMessage.content !== content) notify('已遮蔽敏感内容')
+  if ((result.item ?? result.userMessage).content !== content) notify('已遮蔽敏感内容')
   form.elements.content.focus()
 })
 on($('#stop'), 'click', async () => {

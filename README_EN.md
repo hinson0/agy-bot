@@ -26,7 +26,15 @@ A pulse indicates a running bot. When a chat or relay reply finishes with no vis
 | --- | --- |
 | Mention `@ci-bot`, `@巡检助手` or `@rules/bot-ci-bot.md` in regular chat | The bot uses the current chat directory for one guest reply. The original agent resumes on the next turn. |
 | Type `@` in the workspace and select another bot or chat | The current bot analyzes recent messages. The default read-only mode leaves the target idle. |
-| Switch the chip to 读完传话 (Read and relay) and send | Preview the target's latest message, relay the composer text and see a receipt. Relays stop after one hop. If the host API is unavailable, the local queue retains the message for the regular chat. This version does not retry automatically. |
+| Switch the chip to 读完传话 (Read and relay) and send | Preview the target's latest message, relay the composer text and see a receipt. Relays stop after one hop. If the host API is unavailable, the offline outbox retains the message for the regular chat. This version does not retry automatically. |
+
+## Message queue
+
+Keep sending while a bot is busy. Each bot has its own queue above the composer. The next message runs when the current turn finishes, fails or is stopped. Restarting the workspace resumes pending messages.
+
+- **编辑 (Edit)** changes the text or removes references. Press Enter to save, Shift + Enter for a new line, or Esc to cancel. References are read at delivery time.
+- **移除 (Remove)** deletes only the selected message. **停止 (Stop)** ends only the current turn.
+- **加塞 (Steer)** gives the selected message priority and keeps the others in order. Any partial reply stays in the conversation.
 
 ## Call the engine only when needed
 
@@ -61,7 +69,9 @@ Save the routine and click 立即运行 (Run now). The first output wakes the bo
 
 Synced subagents set `commandExecutionPolicy` according to the bot's permissions. The mappings are `read-only` → `off`, `workspace-write` → `sandbox` and `full-access` → `auto`. The workspace sets `AGY_BOT_INTERNAL=1` for engine subprocesses so the hook skips guest replies and leaves reminders pending. Leave this variable unset for regular chats.
 
-Use `GET /api/outbox` to inspect queued relays and `DELETE /api/outbox/:id` to remove one. Deleting a bot also clears its associated entries. If the host exits successfully but returns an unreadable receipt, verify delivery before retrying. The plugin does not queue a duplicate.
+Use `GET /api/bots/:botId/queue` to list pending messages, `PATCH` or `DELETE /api/bots/:botId/queue/:id` to edit or remove a message, and `POST /api/bots/:botId/queue/:id/steer` to prioritize one. The bot's event stream includes the list in `queue` events and reconnection snapshots.
+
+Use `GET /api/outbox` to inspect offline relays and `DELETE /api/outbox/:id` to remove one. Deleting a bot also clears its associated entries. If the host exits successfully but returns an unreadable receipt, verify delivery before retrying. The plugin does not queue a duplicate.
 
 The workspace listens on loopback only. The plugin does not ask for or store sign-in keys. It masks common credentials before storing messages and memory. Redaction cannot catch every secret. Keep secrets out of messages, personas, commands and webhook URLs. Check that summaries are safe to share before enabling delivery.
 

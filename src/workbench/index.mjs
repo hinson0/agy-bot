@@ -10,6 +10,7 @@ import {
   readTargetContext as readTargetContextImpl,
   sendToTarget as sendToTargetImpl
 } from '../sessions/index.mjs'
+import { createQueueCoordinator } from './queue.mjs'
 import { createEventHub } from './event-hub.mjs'
 
 function cloneSyncStatus(status) {
@@ -65,6 +66,7 @@ export function createWorkbench({
       env,
       routineIo,
       onEvent: eventHub.emit,
+      onIdle: id => coordinator.resume(id),
       onUpdate: run => {
         eventHub.notifyState(store.getBot(run.botId), { run })
         onRoutineUpdate?.(run)
@@ -109,12 +111,15 @@ export function createWorkbench({
   if (initialize) performSyncHost()
 
   // 对话与传话在回复落盘时判断是否有人查看。巡检告警随巡检记录单独入账。
-  function startConversation({ bot, prompt, userMessage, additionalContext }) {
+  function startConversation({ bot, prompt, userMessage, additionalContext, acceptMessage }) {
     assertOpen()
     return engine.startTurn({
-      store, bot, prompt, userMessage, additionalContext, env,
+      store, bot, prompt, userMessage, additionalContext, acceptMessage, env,
       shouldMarkUnread: id => !eventHub.hasViewers(id),
-      onEvent: eventHub.emit
+      onEvent(event) {
+        eventHub.emit(event)
+        if (initialize && event.type === 'done') coordinator.resume(event.botId)
+      }
     })
   }
 
@@ -135,6 +140,7 @@ export function createWorkbench({
 
   function start() {
     if (closing) return
+    if (initialize) for (const id of store.queue.pendingBots()) coordinator.resume(id)
     scheduler.start()
   }
 
@@ -143,6 +149,7 @@ export function createWorkbench({
   function close() {
     if (closePromise) return closePromise
     closing = true
+    coordinator.stop()
     shutdownController.abort()
     closePromise = (async () => {
       const failures = []
@@ -227,6 +234,7 @@ export function createWorkbench({
   function updateBot(id, patch) {
     assertOpen()
     const bot = store.updateBot(id, patch)
+    coordinator.resume(id)
     return { bot, sync: performSyncHost() }
   }
 
@@ -298,17 +306,33 @@ export function createWorkbench({
     return store.messages(id)
   }
 
+  const coordinator = createQueueCoordinator({
+    store, eventHub, assertOpen, deliver,
+    busy: id => Boolean(engine.currentTurn(id)) || scheduler.busy(id)
+  })
+
+  function deliver(bot, body, acceptMessage, steer = false) {
+    function startTurn(bot, prompt, options) {
+      const resume = () => startPanelTurn(bot, prompt, { ...options, acceptMessage })
+      const run = steer && engine.currentTurn(bot.id)
+      if (!run) return resume()
+      return engine.steerTurn(run.runId, {
+        content: prompt, context: options?.additionalContext, acceptMessage, resume
+      })
+    }
+    return trackDelivery(bot.id, postMessageImpl({
+      store, bot, env, brainDirs, body, acceptMessage, startTurn,
+      emit: eventHub.emit,
+      relay: sendToTarget
+    }))
+  }
+
   function postMessage(botId, body) {
     assertOpen()
     check(body && typeof body === 'object' && !Array.isArray(body), '请提供有效消息对象')
     const bot = store.getBot(botId)
-    check(!engine.currentTurn(bot.id), '该分身正在回复，请先停止当前回合', 409)
-    return trackDelivery(bot.id, postMessageImpl({
-      store, bot, env, brainDirs, body,
-      startTurn: startPanelTurn,
-      emit: eventHub.emit,
-      relay: sendToTarget
-    }))
+    const queued = coordinator.enqueueIfBusy(botId, body)
+    return queued ? Promise.resolve(queued) : deliver(bot, body)
   }
 
   function abortTurn(botId, runId) {
@@ -408,6 +432,10 @@ export function createWorkbench({
     mountSkills,
     markRead,
     listMessages,
+    listQueue: coordinator.listQueue,
+    editQueuedMessage: coordinator.editQueuedMessage,
+    removeQueuedMessage: coordinator.removeQueuedMessage,
+    steerQueuedMessage: coordinator.steerQueuedMessage,
     postMessage,
     abortTurn,
     listMentionTargets,

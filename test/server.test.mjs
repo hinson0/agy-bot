@@ -76,6 +76,19 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
   await session(request, '/sidebar?token=' + auth['X-Sidecar-Token'])
 })
 
+test('输入框上方提供待发队列，运行中能继续发送且加塞无需选择打断方式', async t => {
+  const { request } = await fixture(t)
+  for (const path of ['/', '/sidebar']) {
+    const html = await (await request(path)).text()
+    assert.ok(/aria-label="待发队列"[\s\S]*<form id="composer"/.test(html))
+    assert.ok(!/innerHTML|打断还是排队|热注入|中断续接/.test(html))
+  }
+  const script = await (await request('/app.js')).text()
+  for (const text of ['加塞', '编辑', '移除', 'queue', '/steer']) assert.ok(script.includes(text), text)
+  assert.doesNotMatch(script, /innerHTML|打断还是排队|热注入|中断续接|\bconfirm\s*\(/)
+  assert.doesNotMatch(script, /#send['"]\)\.(?:hidden|disabled)\s*=.*running/)
+})
+
 test('输入框底部可打开运行设置，执行引擎可筛选并联动模型、思考与目录权限', async t => {
   const { request } = await fixture(t)
   const html = await (await request('/sidebar')).text()

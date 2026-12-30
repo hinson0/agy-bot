@@ -495,7 +495,7 @@ test('close() 严格按序排空并在关闭期间对新回合、新订阅与写
   assert.deepEqual(steps, ['precheck-aborted', 'turn-aborted', 'sub-closed'])
 })
 
-test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向互斥，不误提交前置哈希', async t => {
+test('聊天中巡检跳过且不提交前置哈希，巡检中聊天入队并在结束后执行', async t => {
   const box = makeSandbox(t)
   const chatStarted = Promise.withResolvers()
   const chatRelease = Promise.withResolvers()
@@ -551,10 +551,15 @@ test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向�
   chatRelease.resolve()
   await chatDone.promise
 
-  // 2) 聊天释放后，同一标准输出 v1 因未提交基准哈希仍能触发巡检；巡检中聊天/传话均受阻
+  // 2) 聊天释放后，同一标准输出仍能触发巡检。用户消息排队，跨分身投递仍返回忙碌。
   const routinePending = wb.runScheduleNow('ci-bot', 'daily')
   await routineStarted.promise
-  assert.throws(() => wb.postMessage('ci-bot', { content: '插队', stream: true }), { status: 409 })
+  const queued = await wb.postMessage('ci-bot', { content: '排队', stream: true })
+  assert.equal(queued.status, 'queued')
+  const reply = Promise.withResolvers()
+  wb.subscribe('ci-bot', event => {
+    if (event.type === 'message' && event.message.content === '正常完成') reply.resolve()
+  })
   const relayBusy = await wb.sendToTarget({ targetType: 'bot', targetId: 'ci-bot', message: '插队传话' })
   assert.equal(relayBusy.status, 'busy')
 
@@ -562,7 +567,9 @@ test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向�
   const finished = await routinePending
   assert.equal(finished.status, 'success')
   assert.equal(wb.getBot('ci-bot').unreadCount, 1)
-  assert.equal(calls, 2)
+  await reply.promise
+  assert.equal(calls, 3)
+  assert.deepEqual(wb.listQueue('ci-bot'), [])
 })
 
 test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，删分身关闭 SSE，事件广播跨分身隔离', async t => {

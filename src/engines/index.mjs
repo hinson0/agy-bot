@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileBotContext, redactSecrets } from '../store/index.mjs'
-import { check, directory, slug } from '../store/files.mjs'
+import { check, directory, slug, string } from '../store/files.mjs'
 import { createAgyDriver } from './agy-driver.mjs'
 import { createCodexDriver } from './codex-driver.mjs'
 import { cliDriver } from './cli.mjs'
@@ -31,6 +31,10 @@ function normalizeDriver(id, adapter) {
     check(typeof adapter[method] === 'function', '驱动缺少 ' + method)
     driver[method] = adapter[method].bind(adapter)
   }
+  if (adapter.steerTurn !== undefined) {
+    check(typeof adapter.steerTurn === 'function', '驱动加塞接口无效')
+    driver.steerTurn = adapter.steerTurn.bind(adapter)
+  }
   return Object.freeze(driver)
 }
 
@@ -50,7 +54,8 @@ function turnView(run) {
  *
  * EngineDriverPort 契约：
  * - 必填：{ id, probe({ env, signal }), listModels({ env, signal }), runTurn(ctx), abortTurn(runId) }
- * - 可选：{ label?, presets? }
+ * - 可选：{ label?, presets?, steerTurn(runId, { content, context, signal }) }
+ *   只有驱动确认已接收才应正常返回；拒绝时返回 false 或抛错。
  * - 排空不变量：触发 abortTurn(runId) 或 signal 中止后，runTurn 须等待子进程清理完成再结束。
  */
 export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltins = true } = {}) {
@@ -137,6 +142,52 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     return true
   }
 
+  async function steerTurn(runId, { content, context = '', acceptMessage, resume }) {
+    content = redactSecrets(string(content, true))
+    context = redactSecrets(string(context))
+    const run = active.get(runId)
+    check(run || resume, '当前没有对应的运行中回合', 409)
+    if (!run) return resume()
+    check(!run.injection && !run.interrupted, '正在加塞，请稍后再试', 409)
+    if (run.driver.steerTurn && !run.returned && !run.controller.signal.aborted) {
+      const signal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(5000)])
+      // 驱动可能在确认注入的同时结束回合。先把用户消息入账，再提交助手终稿。
+      const inject = async () => {
+        let result
+        try {
+          result = await Promise.race([
+            run.driver.steerTurn(runId, { content, context, signal }),
+            new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+          ])
+        } catch {
+          return
+        }
+        if (result === false || result?.ok === false || result?.accepted === false) return
+        const userMessage = acceptMessage ? acceptMessage() : run.store.addMessage(run.botId, content)
+        run.event('receipt', { message: userMessage })
+        return { status: 'running', runId, userMessage }
+      }
+      run.injection = inject()
+      try {
+        const result = await run.injection
+        if (result) return result
+      } finally {
+        run.injection = undefined
+      }
+    }
+    // 回合可能在等待驱动确认时已自然结束，不能把正常终稿改写成中断片段。
+    if (!run.returned && !run.controller.signal.aborted && active.has(runId)) {
+      run.interrupted = true
+      run.controller.abort()
+    }
+    try {
+      await run.completed
+    } catch (error) {
+      if (run.interrupted && error?.name !== 'AbortError') throw error
+    }
+    return resume ? resume() : run.resume(content, context, acceptMessage)
+  }
+
   async function abortAll() {
     const runs = [...active.values()]
     for (const run of runs) run.controller.abort()
@@ -151,7 +202,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
   // 同步占用分身并落盘，HTTP 可立即返回。调用方须消费或监听返回的 completed Promise。
   function startTurn({
     store, bot, prompt, cwd, permissionMode = bot.permissionMode,
-    additionalContext = '', userMessage: savedMessage, shouldMarkUnread,
+    additionalContext = '', userMessage: savedMessage, shouldMarkUnread, acceptMessage,
     onDelta = () => {}, onEvent = () => {}, signal, env = process.env
   }) {
     signal?.throwIfAborted()
@@ -164,11 +215,15 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     check(!model || !/^-|[\r\n\0]/.test(model), '模型标识无效')
     check(!effort || efforts.includes(effort), '思考档位无效')
     cwd = workDir(store, bot, cwd)
-    const userMessage = savedMessage ?? store.addMessage(bot.id, prompt)
+    const userMessage = savedMessage ?? acceptMessage?.() ?? store.addMessage(bot.id, prompt)
     const controller = new AbortController()
     const runId = 'run:' + randomUUID()
     const run = {
-      runId, botId: bot.id, userMessage, controller,
+      runId, botId: bot.id, userMessage, controller, driver, store,
+      resume: (prompt, additionalContext, acceptMessage) => startTurn({
+        store, bot, prompt, additionalContext, acceptMessage, cwd, permissionMode, shouldMarkUnread,
+        onDelta, onEvent, signal, env
+      }),
       text: '', activity: '思考中…', startedAt: Date.now(), hasText: false
     }
     active.set(runId, run)
@@ -182,6 +237,13 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
       }
     }, { once: true })
     const event = (type, fields) => onEvent({ type, botId: bot.id, runId, ...fields })
+    run.event = event
+    let engineSessionId
+    function onSession(session) {
+      if (typeof session === 'string' && /^[\w][\w.:-]{0,255}$/.test(session) && session === redactSecrets(session)) {
+        engineSessionId = session
+      }
+    }
 
     async function execute() {
       let status = 'completed'
@@ -194,7 +256,8 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         const result = await driver.runTurn({
           runId, bot, model, effort, permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' },
           context, input, prompt: userMessage.content,
-          engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal,
+          engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal, onSession,
+          onTurnComplete() { run.returned = true },
           onActivity(label) {
             if (controller.signal.aborted || !active.has(runId)) return
             const clean = redactSecrets(String(label ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120)
@@ -218,12 +281,12 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
             event('delta', { delta })
           }
         })
+        run.returned = true
+        onSession(result?.engineSessionId)
+        if (run.injection) await run.injection
         controller.signal.throwIfAborted()
         const rawText = typeof result?.text === 'string' && result.text ? result.text : run.text
         check(typeof rawText === 'string' && rawText.trim(), '引擎没有返回文本，请检查模型和登录状态')
-        const session = result?.engineSessionId
-        const engineSessionId = typeof session === 'string' && /^[\w][\w.:-]{0,255}$/.test(session) &&
-          session === redactSecrets(session) ? session : undefined
         const message = store.saveReply(bot.id, rawText, {
           engine: driver.id, cwd, engineSessionId, unread: shouldMarkUnread?.(bot.id)
         })
@@ -231,6 +294,17 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
         return { runId, userMessage, message, engineSessionId, text: message.content }
       } catch (error) {
         status = controller.signal.aborted ? 'aborted' : 'error'
+        if (run.interrupted) {
+          if (run.text.trim()) {
+            const message = store.saveReply(bot.id, run.text, {
+              engine: driver.id, cwd, engineSessionId, interrupted: true
+            })
+            event('message', { message })
+          } else if (engineSessionId) {
+            store.saveEngineSession(bot.id, driver.id, cwd, engineSessionId)
+          }
+          throw controller.signal.reason
+        }
         if (status === 'error') event('error', { error: redactSecrets(String(error?.message || '执行失败')) })
         throw error
       } finally {
@@ -253,6 +327,7 @@ export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltin
     getDriver,
     probeEngines,
     currentTurn,
+    steerTurn,
     abortTurn,
     abortAll,
     startTurn,

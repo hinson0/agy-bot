@@ -5,6 +5,7 @@ import { check, directory, exists, folders, getDataDir, read, redactSecrets, sav
 import { appendMessage, openDatabase, recallMemories, safeRollback, search, syncMemory } from './database.mjs'
 import { validatePlan } from '../scheduler/config.mjs'
 import { autoBotId } from '../host-sync/names.mjs'
+import { createMessageQueue } from './message-queue.mjs'
 
 export { getDataDir, redactSecrets }
 
@@ -65,12 +66,14 @@ export class Store {
     if (!initialize) {
       check(exists(dataDir) && exists(this.root), '分身尚未初始化', 404)
       this.db = openDatabase(join(dataDir, 'memory.sqlite'), { initialize: false })
+      this.queue = createMessageQueue(this.db)
       return
     }
     directory(dataDir)
     directory(this.root)
     if (!exists(this.profile)) save(this.profile, '')
     this.db = openDatabase(join(dataDir, 'memory.sqlite'))
+    this.queue = createMessageQueue(this.db)
     try {
       if (!this.db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get()) {
         if (!readdirSync(this.root).length) this.createBot(seed)
@@ -193,7 +196,7 @@ export class Store {
     try {
       renameSync(dir, trash)
       moved = true
-      for (const table of ['threads', 'memories', 'routine_runs', 'inbox']) {
+      for (const table of ['threads', 'memories', 'routine_runs', 'inbox', 'message_queue']) {
         this.db.prepare('DELETE FROM ' + table + ' WHERE bot_id=?').run(id)
       }
       this.db.prepare("DELETE FROM outbox WHERE source_bot_id=? OR (target_type='bot' AND target_id=?)").run(id, id)
@@ -280,9 +283,13 @@ export class Store {
   messages(id) {
     this.getBot(id)
     return this.db.prepare(`
-      SELECT m.id, role, content, created_at AS createdAt FROM messages m
+      SELECT m.* FROM messages m
       JOIN threads t ON m.thread_id=t.id WHERE t.bot_id=? ORDER BY m.rowid
-    `).all(id)
+    `).all(id).map(row => {
+      const message = { id: row.id, role: row.role, content: row.content, createdAt: row.created_at }
+      if (row.interrupted) message.interrupted = true
+      return message
+    })
   }
 
   addMessage(id, content) {
@@ -330,16 +337,21 @@ export class Store {
     return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value
   }
 
-  saveReply(id, content, { engine, cwd, engineSessionId, unread = false }) {
+  saveEngineSession(id, engine, cwd, engineSessionId) {
+    const key = sessionKey(id, engine, cwd)
+    this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)
+  }
+
+  saveReply(id, content, { engine, cwd, engineSessionId, unread = false, interrupted = false }) {
     const bot = this.getBot(id)
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const message = appendMessage(this.db, id, content, 'assistant')
-      if (unread) this.incrementUnread(bot)
-      if (engineSessionId) {
-        const key = sessionKey(id, engine, cwd)
-        this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)
-      }
+      if (interrupted) {
+        this.db.prepare('UPDATE messages SET interrupted=1 WHERE id=?').run(message.id)
+        message.interrupted = true
+      } else if (unread) this.incrementUnread(bot)
+      if (engineSessionId) this.saveEngineSession(id, engine, cwd, engineSessionId)
       this.db.exec('COMMIT')
       return message
     } catch (error) {

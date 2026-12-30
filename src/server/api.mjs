@@ -74,7 +74,19 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
     }
   }
 
+  const queued = /^\/queue\/([^/]+)(\/steer)?$/.exec(suffix)
+  if (queued) {
+    const itemId = decodeURIComponent(queued[1])
+    if (queued[2]) {
+      check(method === 'POST', '接口不存在', 404)
+      return workbench.steerQueuedMessage(id, itemId)
+    }
+    if (method === 'PATCH') return workbench.editQueuedMessage(id, itemId, body)
+    if (method === 'DELETE') return workbench.removeQueuedMessage(id, itemId)
+  }
+
   switch (method + ' ' + suffix) {
+    case 'GET /queue': return { queue: workbench.listQueue(id) }
     case 'GET ': return workbench.getBotDetail(id)
     case 'PATCH ': return workbench.updateBot(id, body)
     case 'DELETE ': return workbench.deleteBot(id)

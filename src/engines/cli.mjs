@@ -37,7 +37,7 @@ function summarizeDiagnostic(raw) {
   return compact.length > 180 ? compact.slice(0, 179) + '…' : compact
 }
 
-function createProcessRegistry() {
+export function createProcessRegistry() {
   const processes = new Map()
 
   function abortProcess(runId) {
@@ -99,7 +99,12 @@ function createProcessRegistry() {
     if (child.pid) processes.set(runId, task)
     signal?.addEventListener('abort', stop, { once: true })
     child.stdin.on('error', () => { /* 进程提前退出时由 close 统一处理 */ })
-    child.stdin.end(input)
+    if (typeof input === 'function') {
+      input(child.stdin, () => {
+        task.finished = true
+        stop()
+      })
+    } else child.stdin.end(input)
     if (onLine) {
       const reader = createInterface({ input: child.stdout, crlfDelay: Infinity })
       reader.on('line', line => {
@@ -125,6 +130,7 @@ function createProcessRegistry() {
       }
       signal?.throwIfAborted()
       if (failure) throw failure
+      if (task.finished) return 0
       if (task.stopping) throw new DOMException('已停止', 'AbortError')
       if (input !== undefined && code !== 0) {
         // 截断时丢弃可能缺少凭据前缀的首行，私钥块不保留任何片段。
@@ -180,7 +186,10 @@ function createProcessRegistry() {
         const hint = typeof event.error === 'string' ? summarizeDiagnostic(event.error) : ''
         throw new Error(hint ? '引擎执行失败：' + hint : '引擎执行失败，请检查登录、模型、权限和网络连接')
       }
-      if (typeof event.session === 'string' && event.session) engineSessionId = event.session
+      if (typeof event.session === 'string' && event.session) {
+        engineSessionId = event.session
+        ctx.onSession?.(engineSessionId)
+      }
       if (typeof event.delta === 'string') {
         if (event.stepIndex !== undefined && lastStepIndex !== undefined && event.stepIndex !== lastStepIndex && text && !text.endsWith('\n')) {
           emit('\n\n')
@@ -204,8 +213,8 @@ function createProcessRegistry() {
   return { execute, output, stream, abortProcess }
 }
 
-export function cliDriver(spec) {
-  const { execute, output, stream, abortProcess } = createProcessRegistry()
+export function cliDriver(spec, registry = createProcessRegistry()) {
+  const { execute, output, stream, abortProcess } = registry
   return {
     id: spec.id,
     label: spec.label,

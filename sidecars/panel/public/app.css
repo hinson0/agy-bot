@@ -106,11 +106,25 @@ main header { display: block; border-bottom: 1px solid var(--ab-border); }
 #history { flex: 1; overflow: auto; padding: var(--pad); }
 #empty { min-height: 100%; display: grid; justify-items: center; align-content: center; text-align: center; }
 .portrait { width: 136px; color: var(--ab-primary); stroke: none; }
-#messages, #composer { max-width: 850px; margin: auto; }
+#messages, #composer, #queueTray { max-width: 850px; margin: auto; }
 article { margin: 16px 0 16px auto; width: fit-content; max-width: 85%; }
 article div { white-space: pre-wrap; padding: 10px 15px; border-radius: 16px 16px 4px 16px; background: var(--ab-tint); }
 time { display: block; margin-top: 4px; text-align: right; }
 footer { padding: 8px var(--pad) var(--pad); }
+#queueTray { margin-bottom: 8px; }
+#queueCount { font-weight: 600; }
+#queueItems { margin: 2px 0 0; padding: 0 0 0 26px; max-height: 24dvh; overflow: auto; overscroll-behavior: contain; }
+#queueItems li { padding: 4px; font-size: 13px; }
+#queueItems li::marker { color: var(--ab-muted); font-variant-numeric: tabular-nums; }
+#queueItems div { display: flex; align-items: center; gap: 4px; }
+#queueItems span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#queueItems button { flex: none; font-size: 12px; padding: 4px 6px; border: none; color: var(--ab-muted); }
+#queueItems li > div button:first-of-type { color: var(--ab-primary); font-weight: 650; }
+#queueItems button:hover { background: var(--ab-tint); color: var(--ab-primary); }
+#queueItems textarea { margin: 0 0 4px; resize: vertical; }
+#queueItems form div { justify-content: flex-end; flex-wrap: wrap; }
+#queueItems form button { max-width: 100%; overflow-wrap: anywhere; }
+#queueItems .primary { color: var(--ab-primary-fg); }
 #composer { position: relative; }
 #composer > .row { position: relative; }
 #composer textarea { margin: 0 0 8px; padding: 10px 12px; resize: none; }
