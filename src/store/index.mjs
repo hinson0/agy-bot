@@ -21,6 +21,7 @@ const seed = {
   memoryDoc: '巡检报告优先列出失败的测试和对应日志。\n\n构建成功不代表部署完成，需分别核实。'
 }
 
+// 旧版 bot.json 可带配色，读取和保存时保留校验，图标渲染不再使用它。
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 function tidyConfig(value = { on: true, every: 'night', at: '03:00' }) {
