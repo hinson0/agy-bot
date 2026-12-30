@@ -67,17 +67,18 @@ function authorize(req, url, { hostToken, localToken, csrf, session, requireRead
 
 export function createPanelServer(
   env = process.env,
-  { syncRoot = getSyncRoot(env), brainDirs, ports, schedulerOptions, allowLoopbackWebhook, workbench: injected } = {}
+  { syncRoot = getSyncRoot(env), brainDirs, ports, schedulerOptions, updaterOptions, allowLoopbackWebhook, workbench: injected } = {}
 ) {
   if (injected) {
-    check(ports === undefined && schedulerOptions === undefined, '注入外部 workbench 时不能同时传 ports 或 schedulerOptions')
+    check(ports === undefined && schedulerOptions === undefined && updaterOptions === undefined,
+      '注入外部 workbench 时不能同时传 ports、schedulerOptions 或 updaterOptions')
   }
   const dataDir = getDataDir(env)
   const runtimePath = join(dataDir, 'runtime.json')
   // 外部注入的 workbench 由调用方自管 start/close 生命周期；本服务只管理自己创建的实例与本服务 SSE 连接。
   const ownsWorkbench = !injected
   const workbench = injected ?? createWorkbench({
-    dataDir, env, syncRoot, brainDirs, allowLoopbackWebhook, ports, schedulerOptions
+    dataDir, env, syncRoot, brainDirs, allowLoopbackWebhook, ports, schedulerOptions, updaterOptions
   })
   const sse = createSseAdapter(workbench)
   const auth = {
@@ -135,7 +136,9 @@ export function createPanelServer(
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
       if (status >= 500) console.error('[Agy Bot] 服务端异常', req.method, redactSecrets(String(error.code ?? error.name)))
       if (res.headersSent) return res.destroy()
-      send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
+      const payload = { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' }
+      if (error.status && error.details && typeof error.details === 'object') Object.assign(payload, error.details)
+      send(status, 'application/json', payload)
     }
   })
 

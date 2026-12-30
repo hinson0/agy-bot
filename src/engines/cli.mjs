@@ -8,7 +8,7 @@ import { redactSecrets } from '../store/files.mjs'
 
 const grouped = process.platform !== 'win32'
 
-function executable({ id, fallback }, env) {
+export function executable({ id, fallback }, env = process.env) {
   const override = env[id.toUpperCase() + '_BIN']
   const paths = (env.PATH ?? process.env.PATH ?? '').split(delimiter)
     .filter(isAbsolute).map(dir => join(dir, id))

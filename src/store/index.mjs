@@ -365,6 +365,19 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(key, engineSessionId)
   }
 
+  getMeta(key) {
+    return this.db.prepare('SELECT value FROM meta WHERE key=?').get(string(key, true))?.value
+  }
+
+  setMeta(key, value) {
+    const k = string(key, true)
+    if (value === undefined || value === null) {
+      this.db.prepare('DELETE FROM meta WHERE key=?').run(k)
+      return
+    }
+    this.db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run(k, String(value))
+  }
+
   saveReply(id, content, { engine, cwd, engineSessionId, routine, unread = false, interrupted = false }) {
     const bot = this.getBot(id)
     this.db.exec('BEGIN IMMEDIATE')

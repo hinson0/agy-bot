@@ -32,6 +32,7 @@
       <div id="contacts" class="rail-list" role="region" aria-label="常驻分身列表"></div>
       <div class="rail-foot">
         <button type="button" id="profileBtn" class="rail-foot-btn profile"></button>
+        <button type="button" id="updateBtn" class="rail-foot-btn update-btn" title="查看插件版本与更新"></button>
       </div>
     </nav>
 
@@ -58,6 +59,7 @@
           <div class="head-group head-right">
             <button type="button" id="compactNewBtn" class="icon-btn compact-only new" title="新建分身" aria-label="新建分身"></button>
             <button type="button" id="compactProfileBtn" class="icon-btn compact-only profile" title="全局用户档案" aria-label="全局用户档案"></button>
+            <button type="button" id="compactUpdateBtn" class="icon-btn update-compact" title="插件版本与更新" aria-label="插件版本与更新" hidden></button>
             <button type="button" id="toggleDrawerBtn" class="icon-btn" title="分身详情 (⌘⇧I)" aria-label="分身详情" aria-controls="drawer" aria-expanded="false"></button>
           </div>
         </header>
@@ -335,6 +337,47 @@
         <div class="dlg-actions">
           <button type="button" autofocus class="pill primary cancel">取消</button>
           <button type="button" id="destroy" class="pill danger-fill" disabled>确认删除</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="updateDialog" closedby="any" aria-labelledby="updateTitle">
+    <div class="dlg-shell update-shell">
+      <div class="dlg-head">
+        <h2 id="updateTitle">插件更新</h2>
+        <button type="button" class="icon-btn cancel" aria-label="关闭"></button>
+      </div>
+      <div class="dlg-body">
+        <div id="updateSummary" class="update-summary"></div>
+        <div id="updateFeedback" class="update-feedback" role="status" hidden></div>
+        <div id="updateConfirmBox" class="update-confirm-box" hidden>
+          <ul id="updateWarnList" class="update-warn-list"></ul>
+          <label class="inline-check">
+            <input type="checkbox" id="updateConfirmCheck">
+            <span>我已知晓上述风险，继续更新并重载</span>
+          </label>
+        </div>
+        <div id="updateNotesWrap" class="update-notes-wrap" hidden>
+          <div class="update-notes-head">
+            <span class="field-label">更新日志</span>
+            <a id="updateReleaseLink" class="update-link" target="_blank" rel="noopener noreferrer" hidden>在 GitHub 查看</a>
+          </div>
+          <div id="updateNotes" class="update-notes md"></div>
+        </div>
+        <label class="inline-check update-auto-row">
+          <input type="checkbox" id="updateAutoCheck" checked>
+          <span>自动检查更新（启动后与每 6 小时静默检查 GitHub Release）</span>
+        </label>
+      </div>
+      <div class="dlg-foot update-foot">
+        <div class="dlg-actions">
+          <button type="button" id="updateCheckBtn" class="pill sm">重新检查</button>
+          <button type="button" id="updateSkipBtn" class="pill sm" hidden>跳过此版本</button>
+        </div>
+        <div class="dlg-actions">
+          <button type="button" id="updateCopyCmdBtn" class="pill sm">复制命令</button>
+          <button type="button" id="updateApplyBtn" class="pill primary sm" disabled>一键更新</button>
         </div>
       </div>
     </div>

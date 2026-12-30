@@ -14,6 +14,7 @@ import { createQueueCoordinator } from './queue.mjs'
 import { listBotFiles, maxFileBytes, openBotFile, validateRevision, validateText } from '../store/bot-files.mjs'
 import { createTidyUp } from './tidy-up.mjs'
 import { createEventHub } from './event-hub.mjs'
+import { createPluginUpdater } from './updater.mjs'
 
 const editableBotFields = new Set(['name', 'role', 'engine', 'model', 'effort', 'permissionMode', 'defaultCwd',
   'mascot', 'color', 'mountedSkills', 'tidyUp'])
@@ -57,10 +58,12 @@ export function createWorkbench({
   autoStart = false,
   allowLoopbackWebhook = false,
   ports = {},
-  schedulerOptions = {}
+  schedulerOptions = {},
+  updaterOptions = {}
 } = {}) {
   check(ports && typeof ports === 'object' && !Array.isArray(ports), 'ports 配置无效')
   check(schedulerOptions && typeof schedulerOptions === 'object' && !Array.isArray(schedulerOptions), 'schedulerOptions 配置无效')
+  check(updaterOptions && typeof updaterOptions === 'object' && !Array.isArray(updaterOptions), 'updaterOptions 配置无效')
   check(schedulerOptions.onUpdate === undefined || typeof schedulerOptions.onUpdate === 'function', 'schedulerOptions.onUpdate 必须为函数')
 
   const resolvedDataDir = dataDir ?? getDataDir(env)
@@ -120,6 +123,56 @@ export function createWorkbench({
     return [...inflightDeliveries.values()].includes(botId)
   }
 
+  function getBusySummary() {
+    const bots = store.listBots()
+    let turns = 0
+    let routines = 0
+    let tidyUps = 0
+    let queuedMessages = 0
+    const affected = new Set()
+    for (const bot of bots) {
+      if (engine.currentTurn(bot.id)) { turns++; affected.add(bot.name) }
+      if (scheduler.busy(bot.id)) { routines++; affected.add(bot.name) }
+      if (tidy.busy(bot.id)) { tidyUps++; affected.add(bot.name) }
+      const qLen = store.queue.list(bot.id).length
+      if (qLen > 0) { queuedMessages += qLen; affected.add(bot.name) }
+    }
+    const deliveries = inflightDeliveries.size
+    if (deliveries > 0) {
+      for (const botId of inflightDeliveries.values()) {
+        const match = bots.find(b => b.id === botId)
+        if (match) affected.add(match.name)
+      }
+    }
+    const reasons = []
+    if (turns) reasons.push(`${turns} 个分身正在回复`)
+    if (routines) reasons.push(`${routines} 个定时巡检正在运行`)
+    if (tidyUps) reasons.push(`${tidyUps} 个分身正在整理记忆`)
+    if (deliveries) reasons.push(`${deliveries} 条跨会话传话正在投递`)
+    if (queuedMessages) reasons.push(`${queuedMessages} 条待发队列消息未发出`)
+    return {
+      busy: reasons.length > 0,
+      reasons,
+      affectedBots: [...affected],
+      counts: { turns, routines, tidyUps, deliveries, queuedMessages }
+    }
+  }
+
+  const updater = createPluginUpdater({
+    store,
+    dataDir: resolvedDataDir,
+    env,
+    pluginRoot: updaterOptions.pluginRoot,
+    pluginMeta: updaterOptions.pluginMeta,
+    isLocalSource: ports.updater?.isLocalSource,
+    getBusySummary,
+    ports: ports.updater ?? {},
+    options: updaterOptions,
+    onChange: update => {
+      if (!closing) eventHub.broadcastGlobal({ type: 'plugin-update', update })
+    }
+  })
+
   function trackDelivery(botId, promise) {
     const tracked = Promise.resolve(promise)
     inflightDeliveries.set(tracked, botId)
@@ -167,6 +220,7 @@ export function createWorkbench({
     if (closing) return
     if (initialize) for (const id of store.queue.pendingBots()) coordinator.resume(id)
     scheduler.start()
+    updater.start()
   }
 
   // 先拒绝新请求、停止出队、中止整理与传话，再停巡检，等待整理进程与临时目录回收。
@@ -185,6 +239,7 @@ export function createWorkbench({
           failures.push(error)
         }
       }
+      await runStep(() => updater.stop())
       await runStep(() => scheduler.stop())
       await runStep(() => tidy.drain())
       await runStep(() => engine.abortAll())
@@ -201,7 +256,27 @@ export function createWorkbench({
     assertOpen()
     const bots = store.listBots()
     const availableSkills = bots.flatMap(bot => store.skills(bot.id).map(skill => ({ botId: bot.id, ...skill })))
-    return { userProfile: store.userProfile(), bots, availableSkills, sync: cloneSyncStatus(syncStatus) }
+    return { userProfile: store.userProfile(), bots, availableSkills, sync: cloneSyncStatus(syncStatus), update: updater.getSnapshot() }
+  }
+
+  function getUpdateStatus() {
+    assertOpen()
+    return updater.getSnapshot()
+  }
+
+  function checkUpdate(options = {}) {
+    assertOpen()
+    return updater.check(options)
+  }
+
+  function updatePreferences(patch) {
+    assertOpen()
+    return updater.updatePreferences(patch)
+  }
+
+  function applyUpdate(options) {
+    assertOpen()
+    return updater.apply(options)
   }
 
   function syncHost() {
@@ -494,6 +569,10 @@ export function createWorkbench({
     start,
     close,
     bootstrap,
+    getUpdateStatus,
+    checkUpdate,
+    updatePreferences,
+    applyUpdate,
     syncHost,
     getSyncStatus,
     probeEngines,

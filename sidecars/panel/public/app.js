@@ -98,6 +98,11 @@ const ICON_PATHS = {
   ],
   copy: [['rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }], ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }]],
   check: [['path', { d: 'm5 12 4.5 4.5L19 7' }]],
+  update: [
+    ['path', { d: 'M12 3v11' }],
+    ['path', { d: 'm7.5 9.5 4.5 4.5 4.5-4.5' }],
+    ['path', { d: 'M4 17.5v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1' }]
+  ],
   trash: [['path', { d: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3' }]],
   play: [['path', { d: 'M7 5v14l11-7-11-7Z', fill: 'currentColor', stroke: 'none' }]],
   spark: [['path', { d: 'M12 3.5 13.7 9.8 20 11.5 13.7 13.2 12 19.5 10.3 13.2 4 11.5 10.3 9.8Z' }]],
@@ -404,6 +409,9 @@ let schedules = []
 const planRows = new Map()
 const turnTraces = new Map()
 let pendingTrace = null
+let updateState = null
+let updateConfirmState = null
+let updateReloadTimer = null
 
 function notify(text) {
   clearTimeout(toastTimer)
@@ -435,7 +443,12 @@ async function api(path, method, data) {
   try { result = await response.json() } catch {
     throw new Error('工作台返回了无效响应（HTTP ' + response.status + '）')
   }
-  if (!response.ok) throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), { status: response.status })
+  if (!response.ok) {
+    throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), {
+      status: response.status,
+      payload: result
+    })
+  }
   const sync = path === '/sync-host' ? result : result?.sync
   if (sync) {
     const warning = $('#syncWarning')
@@ -480,6 +493,7 @@ $('#compactNewBtn').append(svgIcon('plus', 15))
 $('.search-icon').append(svgIcon('search', 13))
 $('#profileBtn').append(svgIcon('user', 14), el('span', { text: '全局用户档案' }))
 $('#compactProfileBtn').append(svgIcon('user', 15))
+$('#compactUpdateBtn').append(svgIcon('update', 15))
 $('#toggleRailBtn').append(svgIcon('sidebar', 15))
 $('#toggleDrawerBtn').append(svgIcon('panelRight', 15))
 $('#closeDrawerBtn').append(svgIcon('close', 15))
@@ -572,12 +586,19 @@ try {
   widePanelOpen = localStorage.getItem(panelKey) === 'true'
 } catch { /* 宿主禁止本地存储时，仍保留本次打开期间的选择。 */ }
 
+function syncCompactUpdateVisibility() {
+  const btn = $('#compactUpdateBtn')
+  if (btn) btn.hidden = railOpen && !narrowQuery.matches
+}
+
 function setRail(open) {
   railOpen = open
   $('#rail').hidden = !open
   $('#toggleRailBtn').setAttribute('aria-expanded', String(open))
+  syncCompactUpdateVisibility()
 }
 $('#toggleRailBtn').onclick = () => setRail(!railOpen)
+syncCompactUpdateVisibility()
 
 function renderDrawer(open) {
   drawerOpen = open
@@ -617,7 +638,10 @@ $('#closeDrawerBtn').onclick = () => setDrawer(false)
 $('#shade').onclick = () => setDrawer(false)
 $('#skillsQuickBtn').onclick = () => setDrawer(true, 'skills')
 
-narrowQuery.addEventListener('change', restoreDrawer)
+narrowQuery.addEventListener('change', () => {
+  restoreDrawer()
+  syncCompactUpdateVisibility()
+})
 
 function switchTab(name) {
   for (const btn of all('#tabs button')) {
@@ -1776,6 +1800,10 @@ function connectStream() {
       if (draft) $('#messages').append(draft)
       return
     }
+    if (event.type === 'plugin-update') {
+      if (data.update) applyUpdateSnapshot(data.update)
+      return
+    }
     if (event.type !== 'status' && running !== data.runId) return
     switch (event.type) {
       case 'status':
@@ -1855,7 +1883,7 @@ function connectStream() {
 
   if (token || window.sidecar?.fetch) return openHostStream()
   events = new EventSource('/api' + path)
-  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'tidy-up', 'error', 'done']) {
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'tidy-up', 'plugin-update', 'error', 'done']) {
     events.addEventListener(type, receive)
   }
 }
@@ -1889,6 +1917,7 @@ async function load(id) {
   const next = await api('/bootstrap')
   if (run !== generation) return
   state = next
+  if (state.update) applyUpdateSnapshot(state.update)
   await selectBot(state.bots.find(item => item.id === id) || state.bots[0])
 }
 
@@ -2593,6 +2622,296 @@ function renderPlans({ schedules: items, latestRuns }) {
 }
 
 $('#addPlan').onclick = () => editPlan()
+
+// 插件版本检测与一键更新
+
+function formatUpdateTime(iso) {
+  if (!iso) return '尚未检查'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '尚未检查'
+  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+function buildUpdateWarnings(snap) {
+  const warnings = []
+  if (snap?.busy?.busy) {
+    const botsText = snap.busy.affectedBots?.length ? `（涉及：${snap.busy.affectedBots.join('、')}）` : ''
+    warnings.push(`当前有任务正在运行：${snap.busy.reasons.join('，')}${botsText}。立即更新将中断当前任务并重启插件。`)
+  }
+  if (snap?.isLocalSource) {
+    warnings.push('检测到当前插件来自本地源码目录（含 .git）。一键更新将从 GitHub 重新安装并覆盖本地开发版。')
+  }
+  return warnings
+}
+
+function renderUpdateTriggers() {
+  const snap = updateState
+  const ver = snap?.currentVersion ? 'v' + snap.currentVersion : 'v—'
+  const highlight = Boolean(snap?.showHighlight)
+  const applying = Boolean(snap?.applying)
+
+  const railBtn = $('#updateBtn')
+  const main = el('span', { class: 'update-btn-main' }, svgIcon('update', 14), el('span', { class: 'update-btn-ver', text: ver }))
+  let badge = null
+  if (applying) badge = el('span', { class: 'update-badge', text: '更新中…' })
+  else if (highlight && snap.latestRelease?.version) badge = el('span', { class: 'update-badge', text: 'v' + snap.latestRelease.version })
+  else if (snap?.checking) badge = el('span', { class: 'update-btn-ver', text: '检查中…' })
+  railBtn.replaceChildren(main, ...(badge ? [badge] : []))
+  railBtn.classList.toggle('has-update', highlight || applying)
+  railBtn.title = applying
+    ? '插件正在更新并准备重载…'
+    : highlight && snap.latestRelease?.version
+      ? `发现新版本 v${snap.latestRelease.version}，点击查看更新日志`
+      : `当前版本 ${ver}，点击检查更新`
+
+  const compactBtn = $('#compactUpdateBtn')
+  compactBtn.classList.toggle('has-update', highlight || applying)
+  compactBtn.title = railBtn.title
+  compactBtn.setAttribute('aria-label', railBtn.title)
+}
+
+function renderUpdateDialog() {
+  const snap = updateState
+  if (!snap) return
+
+  const summary = $('#updateSummary')
+  const verLine = el('div', { class: 'update-ver-line' },
+    el('span', { class: 'update-ver-chip', text: '当前 v' + snap.currentVersion })
+  )
+  if (snap.hasUpdate && snap.latestRelease?.version) {
+    verLine.append(
+      el('span', { text: '→' }),
+      el('span', { class: 'update-ver-chip latest', text: '最新 v' + snap.latestRelease.version })
+    )
+  } else if (snap.latestRelease?.version) {
+    verLine.append(el('span', { class: 'update-meta', text: '已是最新版本' }))
+  }
+  const metaParts = ['上次检查：' + formatUpdateTime(snap.lastCheckedAt)]
+  if (snap.skipped && snap.skippedVersion) metaParts.push('已跳过 v' + snap.skippedVersion)
+  if (snap.isLocalSource) metaParts.push('本地源码安装')
+  summary.replaceChildren(verLine, el('div', { class: 'update-meta', text: metaParts.join(' · ') }))
+
+  const feedback = $('#updateFeedback')
+  feedback.className = 'update-feedback'
+  if (snap.applying) {
+    feedback.hidden = false
+    feedback.classList.add('warn')
+    feedback.textContent = '正在执行插件禁用、重装与重新启用，sidecar 重载完成后将自动刷新工作台…'
+  } else if (snap.lastError) {
+    feedback.hidden = false
+    feedback.classList.add('error')
+    feedback.textContent = snap.lastError
+  } else if (snap.lastResult?.status === 'failed' && snap.lastResult.error) {
+    feedback.hidden = false
+    feedback.classList.add('error')
+    feedback.textContent = '上次更新未完成：' + snap.lastResult.error
+  } else if (snap.notice) {
+    feedback.hidden = false
+    feedback.textContent = snap.notice
+  } else {
+    feedback.hidden = true
+    feedback.textContent = ''
+  }
+
+  const warnings = updateConfirmState?.warnings?.length ? updateConfirmState.warnings : (snap.hasUpdate ? buildUpdateWarnings(snap) : [])
+  const needConfirm = Boolean(snap.hasUpdate && !snap.applying && warnings.length)
+  const confirmBox = $('#updateConfirmBox')
+  confirmBox.hidden = !needConfirm
+  if (needConfirm) {
+    $('#updateWarnList').replaceChildren(...warnings.map(text => el('li', { text })))
+  } else {
+    $('#updateConfirmCheck').checked = false
+  }
+
+  const notesWrap = $('#updateNotesWrap')
+  const release = snap.latestRelease
+  if (release) {
+    notesWrap.hidden = false
+    const notesNode = $('#updateNotes')
+    notesNode.replaceChildren()
+    renderMarkdown(notesNode, release.body || '本次发布未附带更新说明。')
+    const link = $('#updateReleaseLink')
+    const safeUrl = safeExternalUrl(release.url || snap.repoUrl)
+    if (safeUrl) {
+      link.href = safeUrl
+      link.hidden = false
+    } else {
+      link.hidden = true
+    }
+  } else {
+    notesWrap.hidden = true
+  }
+
+  $('#updateAutoCheck').checked = Boolean(snap.autoCheck)
+  $('#updateCheckBtn').disabled = Boolean(snap.checking || snap.applying)
+  $('#updateCheckBtn').textContent = snap.checking ? '检查中…' : '重新检查'
+
+  const skipBtn = $('#updateSkipBtn')
+  if (snap.hasUpdate && release?.version && !snap.applying) {
+    skipBtn.hidden = false
+    skipBtn.textContent = snap.skipped ? '恢复新版提示' : '跳过此版本'
+  } else {
+    skipBtn.hidden = true
+  }
+
+  const applyBtn = $('#updateApplyBtn')
+  const canApply = Boolean(snap.hasUpdate && !snap.applying && !snap.checking)
+  applyBtn.disabled = !canApply || (needConfirm && !$('#updateConfirmCheck').checked)
+  applyBtn.textContent = snap.applying
+    ? '更新重载中…'
+    : needConfirm
+      ? '确认并一键更新'
+      : '一键更新'
+}
+
+function applyUpdateSnapshot(next) {
+  if (!next || typeof next !== 'object') return
+  updateState = next
+  renderUpdateTriggers()
+  if ($('#updateDialog')?.open) renderUpdateDialog()
+}
+
+function stopUpdateReloadWatch() {
+  if (updateReloadTimer) {
+    clearTimeout(updateReloadTimer)
+    updateReloadTimer = null
+  }
+}
+
+function watchUpdateReload(fromVersion) {
+  stopUpdateReloadWatch()
+  const deadline = Date.now() + 90_000
+  let sawDisconnect = false
+
+  async function poll() {
+    if (Date.now() > deadline) {
+      stopUpdateReloadWatch()
+      notify('等待自动重载超时，可手动刷新页面或复制安装命令核查')
+      try {
+        applyUpdateSnapshot(await api('/update'))
+      } catch { /* sidecar 可能仍在重启 */ }
+      return
+    }
+    try {
+      const healthRes = await requestApi('/health', 'GET')
+      if (healthRes.ok) {
+        const health = await healthRes.json()
+        if (health.version && health.version !== fromVersion) {
+          stopUpdateReloadWatch()
+          notify('已更新至 v' + health.version + '，正在刷新工作台…')
+          setTimeout(() => window.location.reload(), 300)
+          return
+        }
+        const snap = await api('/update')
+        applyUpdateSnapshot(snap)
+        if (!snap.applying) {
+          if (snap.lastResult?.status === 'succeeded' || sawDisconnect) {
+            stopUpdateReloadWatch()
+            notify('插件重载完成，正在刷新工作台…')
+            setTimeout(() => window.location.reload(), 300)
+            return
+          }
+          if (snap.lastResult?.status === 'failed') {
+            stopUpdateReloadWatch()
+            notify('更新失败，请查看弹窗错误说明')
+            return
+          }
+        }
+      } else {
+        sawDisconnect = true
+      }
+    } catch {
+      sawDisconnect = true
+    }
+    updateReloadTimer = setTimeout(poll, 1500)
+  }
+
+  updateReloadTimer = setTimeout(poll, 1500)
+}
+
+async function openUpdateDialog() {
+  updateConfirmState = null
+  $('#updateConfirmCheck').checked = false
+  if (updateState) renderUpdateDialog()
+  $('#updateDialog').showModal()
+  try {
+    applyUpdateSnapshot(await api('/update'))
+  } catch (error) {
+    notify(error.message)
+  }
+}
+
+$('#updateConfirmCheck').onchange = () => renderUpdateDialog()
+on($('#updateBtn'), 'click', openUpdateDialog)
+on($('#compactUpdateBtn'), 'click', openUpdateDialog)
+
+on($('#updateCheckBtn'), 'click', async () => {
+  if (updateState) {
+    updateState = { ...updateState, checking: true }
+    renderUpdateTriggers()
+    renderUpdateDialog()
+  }
+  const snap = await api('/update/check', 'POST', {})
+  updateConfirmState = null
+  applyUpdateSnapshot(snap)
+})
+
+on($('#updateAutoCheck'), 'change', async e => {
+  const snap = await api('/update/preferences', 'PATCH', { autoCheck: e.target.checked })
+  applyUpdateSnapshot(snap)
+  notify(snap.autoCheck ? '已开启自动检查更新' : '已关闭自动检查更新')
+})
+
+on($('#updateSkipBtn'), 'click', async () => {
+  if (!updateState?.latestRelease?.version) return
+  const nextSkip = updateState.skipped ? null : updateState.latestRelease.version
+  const snap = await api('/update/preferences', 'PATCH', { skippedVersion: nextSkip })
+  applyUpdateSnapshot(snap)
+  notify(nextSkip ? '已跳过 v' + nextSkip : '已恢复新版本提示')
+})
+
+on($('#updateCopyCmdBtn'), 'click', async () => {
+  const cmd = updateState?.installCommand || 'agy plugin install https://github.com/hinson0/agy-bot'
+  try {
+    await navigator.clipboard.writeText(cmd)
+    notify('已复制：' + cmd)
+  } catch {
+    notify('请手动复制：' + cmd)
+  }
+})
+
+on($('#updateApplyBtn'), 'click', async () => {
+  if (!updateState?.hasUpdate) return
+  const confirmed = $('#updateConfirmCheck').checked
+  const body = {
+    confirmBusy: confirmed && Boolean(updateState.busy?.busy || updateConfirmState?.requireBusyConfirm),
+    confirmLocalSource: confirmed && Boolean(updateState.isLocalSource || updateConfirmState?.requireLocalSourceConfirm)
+  }
+  const fromVersion = updateState.currentVersion
+  try {
+    const res = await api('/update/apply', 'POST', body)
+    updateConfirmState = null
+    applyUpdateSnapshot(res.update)
+    notify('正在后台更新插件，完成后将自动刷新…')
+    watchUpdateReload(fromVersion)
+  } catch (error) {
+    if (error.status === 409 && error.payload?.code === 'CONFIRM_REQUIRED') {
+      updateConfirmState = error.payload
+      if (updateState) {
+        updateState = {
+          ...updateState,
+          busy: error.payload.busy ?? updateState.busy,
+          isLocalSource: error.payload.isLocalSource ?? updateState.isLocalSource
+        }
+      }
+      $('#updateConfirmCheck').checked = false
+      renderUpdateDialog()
+      notify('请先确认风险提示再继续更新')
+      return
+    }
+    throw error
+  }
+})
 
 // 启动
 

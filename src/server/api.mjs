@@ -71,6 +71,18 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
       hopCount: body.hopCount
     })
     case 'GET /api/bootstrap': return { version, ...workbench.bootstrap(), csrfToken }
+    case 'GET /api/update': return workbench.getUpdateStatus()
+    case 'POST /api/update/check': return await workbench.checkUpdate({ manual: true })
+    case 'PATCH /api/update/preferences': return workbench.updatePreferences(body)
+    case 'POST /api/update/apply': {
+      const result = workbench.applyUpdate({
+        confirmBusy: body.confirmBusy === true,
+        confirmLocalSource: body.confirmLocalSource === true
+      })
+      res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(result))
+      return
+    }
     case 'GET /api/user-profile': return { userProfile: workbench.userProfile() }
     case 'PUT /api/user-profile': return { userProfile: workbench.userProfile(string(body.userProfile ?? body.content)) }
     case 'GET /api/bots': return { bots: workbench.listBots() }

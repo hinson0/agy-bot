@@ -1,7 +1,7 @@
 import { check, errorCode, redactSecrets } from '../store/files.mjs'
 
 const eventTypes = new Set(['status', 'activity', 'delta', 'message', 'receipt', 'routine',
-  'bot-state', 'queue', 'tidy-up', 'error', 'done'])
+  'bot-state', 'queue', 'tidy-up', 'plugin-update', 'error', 'done'])
 
 /**
  * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
@@ -113,10 +113,18 @@ export function createEventHub({ store, engine, tidyStatus }) {
     }
   }
 
+  function broadcastGlobal(event) {
+    check(event && typeof event === 'object', '事件对象无效')
+    check(eventTypes.has(event.type), '事件类型无效')
+    for (const subscribers of [...listeners.values()]) {
+      dispatch(subscribers, event)
+    }
+  }
+
   function close() {
     for (const botId of [...listeners.keys()]) closeBot(botId)
     lastErrors.clear()
   }
 
-  return Object.freeze({ emit, notifyState, refreshState, hasViewers, snapshot, subscribe, closeBot, close })
+  return Object.freeze({ emit, broadcastGlobal, notifyState, refreshState, hasViewers, snapshot, subscribe, closeBot, close })
 }
