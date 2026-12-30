@@ -130,12 +130,15 @@ export function createPanelServer(
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, url, auth, cookieName)
       const result = await api(req, url, { workbench, sse, res, version, csrfToken: auth.csrf })
-      if (!res.headersSent) send(200, 'application/json', result)
+      if (!res.headersSent && !res.destroyed && !res.writableEnded) send(200, 'application/json', result)
     } catch (error) {
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
       if (status >= 500) console.error('[Agy Bot] 服务端异常', req.method, redactSecrets(String(error.code ?? error.name)))
+      if (res.destroyed || res.writableEnded) return
       if (res.headersSent) return res.destroy()
-      send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
+      const body = { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' }
+      if (error.status && error.code) body.code = error.code
+      send(status, 'application/json', body)
     }
   })
 

@@ -464,6 +464,18 @@ export function createWorkbench({
     return eventHub.subscribe(botId, listener, options)
   }
 
+  function subscribeWorkbench(listener, options) {
+    assertOpen()
+    const { snapshot, unsubscribe, focus } = eventHub.subscribeWorkbench(listener, options)
+    return Object.freeze({
+      snapshot, unsubscribe,
+      focus(botId) {
+        assertOpen()
+        return focus(botId)
+      }
+    })
+  }
+
   function schedules(botId, items, maxBytes) {
     assertOpen()
     if (items !== undefined) check(Array.isArray(items), '请提供定时巡检列表')
@@ -532,6 +544,7 @@ export function createWorkbench({
     readTargetContext,
     sendToTarget,
     subscribe,
+    subscribeWorkbench,
     schedules,
     runScheduleNow,
     scheduleHistory,

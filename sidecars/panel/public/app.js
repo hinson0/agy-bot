@@ -362,6 +362,8 @@ function botIndicators(item) {
 // 鉴权、请求和页面状态
 
 const csrf = $('meta[name=agy-bot-csrf]').content
+const clientId = globalThis.crypto?.randomUUID?.() ??
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 const rawSearch = typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
   ? (window.__ANTIGRAVITY_SIDECAR_SEARCH__.startsWith('?') ? window.__ANTIGRAVITY_SIDECAR_SEARCH__ : '?' + window.__ANTIGRAVITY_SIDECAR_SEARCH__)
   : location.search
@@ -392,6 +394,7 @@ let generation = 0
 let engines
 let engineError = ''
 let source
+let closingStream
 let running
 let saving = false
 let connected = false
@@ -414,12 +417,12 @@ function notify(text) {
   toastTimer = setTimeout(() => { toastNode.hidden = true }, 2600)
 }
 
-function requestApi(path, method = 'GET', data, signal) {
+function requestApi(path, method = 'GET', data, { signal, keepalive } = {}) {
   const headers = { 'X-Agy-Bot-Csrf': csrf, 'Content-Type': 'application/json' }
   if (token) headers['X-Sidecar-Token'] = token
   const request = window.sidecar?.fetch || window.fetch.bind(window)
   return request('/api' + path, {
-    method, headers, credentials: 'same-origin', body: JSON.stringify(data), signal
+    method, headers, credentials: 'same-origin', body: JSON.stringify(data), signal, keepalive
   })
 }
 
@@ -435,7 +438,11 @@ async function api(path, method, data) {
   try { result = await response.json() } catch {
     throw new Error('工作台返回了无效响应（HTTP ' + response.status + '）')
   }
-  if (!response.ok) throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), { status: response.status })
+  if (!response.ok) {
+    throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), {
+      status: response.status, code: result?.code
+    })
+  }
   const sync = path === '/sync-host' ? result : result?.sync
   if (sync) {
     const warning = $('#syncWarning')
@@ -1603,15 +1610,35 @@ function progress(text, failed = false) {
 
 // 事件流和运行轨迹
 
-async function readHostStream(path, signal, receive) {
-  const response = await requestApi(path, 'GET', undefined, signal)
+function cancelReader(reader) {
+  if (!reader) return
+  const onError = error => {
+    if (error?.name === 'AbortError' || (error?.name === 'TypeError' && /closed|lock|cancel/i.test(error.message))) return
+    console.warn('[Agy Bot] 取消事件流读取失败', error?.message || error)
+  }
+  try {
+    return Promise.resolve(reader.cancel()).catch(onError)
+  } catch (error) {
+    onError(error)
+  }
+}
+
+async function readHostStream(path, stream, receive) {
+  const { signal } = stream
+  const response = await requestApi(path, 'GET', undefined, { signal })
   if (!response.ok || !response.body) throw Object.assign(new Error('连接失败'), { status: response.status })
   let buffer = ''
   let type = ''
   let lines = []
   function line(value) {
     if (!value) {
-      if (lines.length) receive({ type: type || 'message', data: lines.join('\n') })
+      if (lines.length) {
+        try {
+          receive({ type: type || 'message', data: lines.join('\n') })
+        } catch (error) {
+          console.error('[Agy Bot] 事件流帧处理异常', error)
+        }
+      }
       type = ''
       lines = []
       return
@@ -1623,28 +1650,90 @@ async function readHostStream(path, signal, receive) {
     if (key === 'event') type = body
     if (key === 'data') lines.push(body)
   }
-  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-    buffer += chunk
-    let end
-    while ((end = buffer.search(/[\r\n]/)) !== -1) {
-      if (buffer[end] === '\r' && end === buffer.length - 1) break
-      line(buffer.slice(0, end))
-      buffer = buffer.slice(end + (buffer.startsWith('\r\n', end) ? 2 : 1))
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  stream.reader = reader
+  try {
+    if (signal.aborted) return cancelReader(reader)
+    while (!signal.aborted) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let end
+      while ((end = buffer.search(/[\r\n]/)) !== -1) {
+        if (buffer[end] === '\r' && end === buffer.length - 1) break
+        line(buffer.slice(0, end))
+        buffer = buffer.slice(end + (buffer.startsWith('\r\n', end) ? 2 : 1))
+      }
     }
+    if (buffer.endsWith('\r')) line(buffer.slice(0, -1))
+  } catch (error) {
+    cancelReader(reader)
+    throw error
+  } finally {
+    stream.reader = undefined
+    reader.releaseLock()
   }
-  if (buffer.endsWith('\r')) line(buffer.slice(0, -1))
 }
 
-function connectStream() {
-  source?.close()
-  source = undefined
+function resetRun() {
   running = undefined
   connected = false
   pendingTrace = null
   controls()
+}
+
+async function notifyStreamClosed({ unloading = false } = {}) {
+  // 宿主可能不转发关闭回执，不能让恢复页面一直等下去。
+  const controller = new AbortController()
+  let timer
+  let timedOut = false
+  try {
+    const response = await Promise.race([
+      requestApi('/stream/close', 'POST', { clientId }, { keepalive: true, signal: controller.signal }),
+      new Promise(resolve => {
+        timer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+          resolve()
+        }, 2000)
+      })
+    ])
+    if (unloading) return
+    if (timedOut) console.warn('[Agy Bot] 关闭工作台事件流超时')
+    else if (response && !response.ok) console.warn('[Agy Bot] 关闭工作台事件流失败', response.status)
+  } catch (error) {
+    // 关闭通知在隐藏或卸载时可能被取消：同页恢复建流会按 clientId 替换旧流，跨页重载则由服务端连接上限驱逐兜底。
+    if (!unloading && error?.name !== 'AbortError') {
+      console.warn('[Agy Bot] 关闭工作台事件流异常', error?.message || error)
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function closeStream({ notifyServer = false, unloading = false } = {}) {
+  const stream = source
+  source = undefined
+  stream?.close()
+  resetRun()
+  progress('')
+  if (notifyServer && stream && !closingStream) {
+    closingStream = notifyStreamClosed({ unloading }).finally(() => { closingStream = undefined })
+  }
+}
+
+const streamFatalErrors = new Map([
+  [400, '事件流参数无效，请刷新工作台'],
+  [401, '未获授权，请重新打开工作台'],
+  [403, '未获授权，请重新打开工作台'],
+  [404, '分身不存在']
+])
+
+function connectStream() {
+  closeStream()
   if (!bot || document.hidden) return
   progress('连接中…')
-  const path = '/bots/' + bot.id + '/stream'
   const controller = new AbortController()
   const { signal } = controller
   let events
@@ -1712,33 +1801,71 @@ function connectStream() {
     elapsedTimer = setInterval(tickElapsed, 1000)
   }
 
-  const stream = { close() { clearTimeout(timer); clearDraft(); events?.close(); controller.abort() } }
+  const stream = {
+    signal,
+    clearDraft,
+    pendingFocus: Promise.resolve(),
+    close() {
+      clearTimeout(timer)
+      clearDraft()
+      events?.close()
+      cancelReader(stream.reader)
+      controller.abort()
+    }
+  }
   source = stream
 
   function reconnect(error) {
-    if (signal.aborted || source !== stream) return
+    if (stream.replaced || signal.aborted || source !== stream) return
     stopElapsed()
     connected = false
     controls()
-    if ([401, 403].includes(error?.status)) {
-      progress('未获授权，请重新打开工作台', true)
+    const fatal = streamFatalErrors.get(error?.status)
+    if (fatal) {
+      closeStream()
+      progress(fatal, true)
       return
     }
+    console.warn('[Agy Bot] 工作台事件流断开，准备重连', error?.status || error?.message || 'eof')
     progress('连接中断，正在重连…', true)
     clearTimeout(timer)
     if (connectedAt && Date.now() - connectedAt >= 15000) delay = 500
     connectedAt = undefined
-    timer = setTimeout(openHostStream, delay)
+    timer = setTimeout(open, delay)
     delay = Math.min(delay * 2, 15000)
   }
 
-  function openHostStream() {
-    if (signal.aborted) return
-    readHostStream(path, signal, receive).then(() => reconnect(), reconnect)
+  function open() {
+    if (signal.aborted || document.hidden || !bot) return
+    const path = '/stream?clientId=' + encodeURIComponent(clientId) + '&botId=' + encodeURIComponent(bot.id)
+    if (token || window.sidecar?.fetch) {
+      readHostStream(path, stream, receive).then(() => reconnect(), reconnect)
+      return
+    }
+    events = new EventSource('/api' + path)
+    for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'tidy-up', 'error', 'done', 'replaced']) {
+      events.addEventListener(type, receive)
+    }
   }
 
   function receive(event) {
     if (source !== stream || signal.aborted) return
+    if (event.type === 'replaced') {
+      let reason = 'replaced'
+      if (event.data) {
+        try { reason = JSON.parse(event.data)?.reason || reason } catch {}
+      }
+      stream.replaced = true
+      closeStream()
+      console.warn('[Agy Bot] 工作台事件流已关闭', reason)
+      progress(
+        reason === 'evicted'
+          ? '同时打开的工作台过多，当前实时连接已断开，切换分身或刷新可恢复'
+          : '实时连接已被新连接接管，切换分身或刷新可恢复',
+        true
+      )
+      return
+    }
     if (event.type === 'error' && event.data === undefined) {
       events?.close()
       reconnect(event)
@@ -1753,10 +1880,11 @@ function connectStream() {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return
     if (event.type === 'bot-state' || event.type === 'routine') {
       updateBotState(data)
-      if (data.run && data.botId === bot.id) showRun(data.run)
+      if (data.run && data.botId === bot?.id) showRun(data.run)
       renderContacts()
       return
     }
+    if (!bot || data.botId !== bot.id) return
     if (event.type === 'queue') {
       renderQueue(data.queue)
       if (data.error) notify(data.error)
@@ -1790,8 +1918,8 @@ function connectStream() {
           renderTidyStatus(data.tidyUpStatus)
           files.refreshMemory()
           data.botStates?.forEach(updateBotState)
-          // 快照到达时订阅已生效，连线前刚完成的回复也已展示。
-          if (bot.unreadCount > 0) botApi('/mark-read', 'POST').catch(error => notify(error.message))
+          // 快照到达时订阅已生效，连线或切换分身前刚完成的回复也已展示。
+          if (!document.hidden && bot.unreadCount > 0) botApi('/mark-read', 'POST').catch(error => notify(error.message))
         } else if (data.userMessage) appendMessage(data.userMessage)
         if (running) {
           const label = data.activity || (data.partial ? '正在生成回复…' : '思考中…')
@@ -1853,11 +1981,30 @@ function connectStream() {
     controls()
   }
 
-  if (token || window.sidecar?.fetch) return openHostStream()
-  events = new EventSource('/api' + path)
-  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'bot-state', 'queue', 'tidy-up', 'error', 'done']) {
-    events.addEventListener(type, receive)
-  }
+  // 快速隐藏再恢复时，避免上次关闭请求晚到，误关同一页面的新流。
+  if (closingStream) closingStream.then(open)
+  else open()
+}
+
+function focusStream(run) {
+  const stream = source
+  const current = () => run === generation && source === stream && !document.hidden
+  stream.clearDraft()
+  resetRun()
+  progress('连接中…')
+  // 串行提交，避免连续切换时较早的请求最后抵达，抢回服务端焦点。
+  stream.pendingFocus = stream.pendingFocus.then(async () => {
+    if (!current()) return
+    try {
+      await api('/stream/focus', 'PUT', { clientId, botId: bot.id })
+    } catch (error) {
+      if (!current()) return
+      if (error.code === 'STREAM_NOT_FOUND' || !error.status || error.status >= 500) return connectStream()
+      if (error.status !== 404) closeStream({ notifyServer: true })
+      progress(error.message, true)
+    }
+  })
+  return stream.pendingFocus
 }
 
 // 初始化与切换分身
@@ -1910,8 +2057,8 @@ async function selectBot(item) {
   $('#composer').reset()
   resetMentions()
   renderContacts()
-  connectStream()
   if (!bot) {
+    closeStream({ notifyServer: true })
     currentSkillsCount = 0
     renderSkillsQuickBadge()
     return renderMessages([])
@@ -1928,6 +2075,10 @@ async function selectBot(item) {
   renderMessages(chat.messages)
   renderMemories(notes.memories)
   renderSkills(catalog)
+  if (document.hidden) return
+  if (!source) return connectStream()
+  // 旧关闭请求未完成时 open() 尚未发起，待其结束后会直接按最新 bot.id 建流。
+  if (!closingStream) return focusStream(run)
 }
 
 // 引用目标与发送消息
@@ -2640,9 +2791,11 @@ api('/engines').then(result => {
 })
 
 // 隐藏的工作台不占用查看订阅，重新可见时用全量快照补齐离开期间的变化。
-document.addEventListener('visibilitychange', connectStream)
-window.addEventListener('pagehide', () => {
-  source?.close()
-  source = undefined
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) closeStream({ notifyServer: true })
+  else if (bot && !source) connectStream()
 })
-window.addEventListener('pageshow', event => { if (event.persisted && !source) connectStream() })
+window.addEventListener('pagehide', () => closeStream({ notifyServer: true, unloading: true }))
+window.addEventListener('pageshow', event => {
+  if (event.persisted && !source && !document.hidden && bot) connectStream()
+})

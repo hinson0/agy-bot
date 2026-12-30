@@ -724,3 +724,103 @@ test('事件中心拒绝未知事件与空分身标识，配置损坏不阻断�
   assert.deepEqual(received, [{ type: 'done', botId: bot.id }])
   assert.equal(warn.mock.callCount(), 1)
 })
+
+test('工作台订阅可原子切焦点，空焦点只收摘要，删除分身只关闭单分身订阅', { timeout: 5000 }, async t => {
+  const wb = createWorkbench({
+    ...makeSandbox(t),
+    ports: { drivers: [controlledDriver('agy', async () => {
+      await new Promise(resolve => setImmediate(resolve))
+      return { text: '收到' }
+    })] }
+  })
+  t.after(() => wb.close())
+  wb.createBot({ id: 'review', name: '核验' })
+  const events = []
+  const onClose = t.mock.fn()
+  let completed
+  const view = wb.subscribeWorkbench(event => {
+    events.push(event)
+    if (event.type === 'done' || (event.type === 'bot-state' && event.status === 'idle')) completed?.resolve()
+  }, { botId: 'ci-bot', onClose })
+  async function reply(content) {
+    completed = Promise.withResolvers()
+    await wb.postMessage('ci-bot', { content, stream: true })
+    await completed.promise
+    assert.equal(wb.listMessages('ci-bot').at(-1).role, 'assistant')
+  }
+  assert.ok(Object.isFrozen(view))
+  assert.equal(view.snapshot.botId, 'ci-bot')
+  assert.throws(() => view.focus('missing'), { status: 404 })
+  await reply('仍在查看')
+  assert.ok(events.some(e => e.type === 'message' && e.message.content === '收到'))
+  assert.equal(wb.getBot('ci-bot').unreadCount, 0)
+
+  for (const empty of ['', null, undefined]) {
+    view.focus(empty)
+    events.length = 0
+    await reply('后台对话')
+    assert.deepEqual(events.map(e => e.type), ['bot-state', 'bot-state'])
+    assert.equal(events.at(-1).unreadCount, 1)
+    const snapshot = view.focus('ci-bot')
+    assert.deepEqual(snapshot.messages, wb.listMessages('ci-bot'))
+    wb.markRead('ci-bot')
+  }
+
+  const legacyClose = t.mock.fn()
+  wb.subscribe('ci-bot', () => {}, { onClose: legacyClose })
+  wb.deleteBot('ci-bot')
+  assert.equal(legacyClose.mock.callCount(), 1)
+  assert.equal(onClose.mock.callCount(), 0)
+  wb.createBot({ id: 'ci-bot', name: '重建' })
+  await reply('重新开始')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+  assert.equal(view.focus('review').botId, 'review')
+  const closing = wb.close()
+  assert.throws(() => view.focus('review'), { status: 503 })
+  assert.throws(() => wb.subscribeWorkbench(() => {}), { status: 503 })
+  await closing
+  assert.equal(onClose.mock.callCount(), 1)
+})
+
+test('事件中心按当前焦点统计查看者，巡检、队列与整理详情只发给当前分身', () => {
+  const bot = { id: 'review', unreadCount: 1 }
+  const hub = createEventHub({
+    store: { getBot: () => bot, listBots: () => [bot], messages: () => [], queue: { list: () => [] } },
+    engine: { currentTurn() {} }, tidyStatus: () => ({})
+  })
+  const events = []
+  const view = hub.subscribeWorkbench(event => events.push(event))
+  assert.ok(Object.isFrozen(view))
+  assert.throws(() => hub.subscribeWorkbench(() => {}, { onClose: null }), { status: 400 })
+  assert.throws(() => hub.subscribe(bot.id, () => {}, { onClose: true }), { status: 400 })
+  assert.throws(() => hub.subscribe(null, () => {}), { status: 400 })
+  const run = { scheduleId: 'daily' }
+  function publish() {
+    events.length = 0
+    hub.notifyState(bot, { run })
+    for (const type of ['queue', 'tidy-up']) hub.emit({ type, botId: bot.id })
+  }
+  publish()
+  assert.deepEqual(events, [{ type: 'bot-state', botId: bot.id, unreadCount: 1, status: 'idle' }])
+  const summary = { type: 'bot-state', botId: bot.id, status: 'running', unreadCount: 2 }
+  hub.emit(summary)
+  assert.deepEqual(events.at(-1), summary)
+  assert.equal(hub.hasViewers(bot.id), false)
+  view.focus(bot.id)
+  for (const id of [false, 0, {}, []]) assert.throws(() => view.focus(id), { status: 400 })
+  assert.equal(hub.hasViewers(bot.id), true)
+  publish()
+  assert.deepEqual(events.map(e => e.type), ['routine', 'queue', 'tidy-up'])
+  assert.equal(events[0].run, run)
+  const other = hub.subscribe(bot.id, () => {})
+  assert.ok(Object.isFrozen(other))
+  view.focus(null)
+  assert.equal(hub.hasViewers(bot.id), true)
+  other.unsubscribe()
+  assert.equal(hub.hasViewers(bot.id), false)
+  view.focus(bot.id)
+  view.unsubscribe()
+  assert.equal(hub.hasViewers(bot.id), false)
+  publish()
+  assert.deepEqual(events, [])
+})

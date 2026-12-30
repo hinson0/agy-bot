@@ -4,25 +4,25 @@ const eventTypes = new Set(['status', 'activity', 'delta', 'message', 'receipt',
   'bot-state', 'queue', 'tidy-up', 'error', 'done'])
 
 /**
- * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
- * 完全与 HTTP/SSE 传输层解耦。
+ * Workbench 的纯内存事件中心，支持固定分身订阅和可切换焦点的工作台订阅。
+ * 跨分身广播通讯录摘要，按焦点派发详情并提供快照，不依赖 HTTP/SSE。
  */
 export function createEventHub({ store, engine, tidyStatus }) {
-  const listeners = new Map()
+  const listeners = new Set()
   const lastErrors = new Map()
 
   function hasViewers(botId) {
-    return listeners.has(botId)
+    for (const entry of listeners) {
+      if (entry.botId && entry.botId === botId) return true
+    }
+    return false
   }
 
-  function dispatch(subscribers, event) {
-    if (!subscribers?.size) return
-    for (const entry of [...subscribers]) {
-      try {
-        entry.listener(event)
-      } catch (error) {
-        console.warn('[Agy Bot] 订阅事件派发异常', event.botId, event.type, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
-      }
+  function dispatch(entry, event) {
+    try {
+      entry.listener(event)
+    } catch (error) {
+      console.warn('[Agy Bot] 订阅事件派发异常', event.botId, event.type, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
     }
   }
 
@@ -30,12 +30,13 @@ export function createEventHub({ store, engine, tidyStatus }) {
     return { botId: id, status: engine.currentTurn(id) ? 'running' : 'idle', unreadCount }
   }
 
-  // 每条分身流同时接收通讯录摘要。只有当前分身的订阅者能收到对话和巡检详情。
+  // 无焦点时仍接收通讯录摘要，巡检详情只给当前分身的查看者。
   function notifyState(bot, { skipViewers = false, run } = {}) {
     const summary = { type: 'bot-state', ...botState(bot) }
-    for (const [id, subscribers] of [...listeners]) {
-      if (skipViewers && id === bot.id) continue
-      dispatch(subscribers, run && id === bot.id ? { ...summary, type: 'routine', run } : summary)
+    for (const entry of [...listeners]) {
+      const viewing = entry.botId === bot.id
+      if (skipViewers && viewing) continue
+      dispatch(entry, run && viewing ? { ...summary, type: 'routine', run } : summary)
     }
   }
 
@@ -57,7 +58,9 @@ export function createEventHub({ store, engine, tidyStatus }) {
     check(typeof event.botId === 'string' && event.botId.trim(), '事件缺少分身标识')
     if (event.type === 'status') lastErrors.delete(event.botId)
     if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(String(event.error ?? '执行失败')))
-    dispatch(listeners.get(event.botId), event)
+    for (const entry of [...listeners]) {
+      if (event.type === 'bot-state' || entry.botId === event.botId) dispatch(entry, event)
+    }
     if (listeners.size && (event.type === 'status' || event.type === 'done')) {
       refreshState(event.botId, { skipViewers: true })
     }
@@ -82,41 +85,59 @@ export function createEventHub({ store, engine, tidyStatus }) {
     }
   }
 
-  function subscribe(botId, listener, { onClose } = {}) {
+  function register(listener, botId, onClose, switchable) {
     check(typeof listener === 'function', '订阅监听函数无效')
-    const current = snapshot(botId)
-    if (!listeners.has(botId)) listeners.set(botId, new Set())
-    const subscribers = listeners.get(botId)
-    const entry = { listener, onClose }
-    subscribers.add(entry)
-    let removed = false
-    function unsubscribe() {
-      if (removed) return
-      removed = true
-      subscribers.delete(entry)
-      if (!subscribers.size && listeners.get(botId) === subscribers) listeners.delete(botId)
+    check(onClose === undefined || typeof onClose === 'function', '订阅关闭回调无效')
+    const entry = { listener, onClose, switchable }
+    function setFocus(id) {
+      check(typeof id === 'string' || (switchable && id == null), '分身标识无效')
+      // 先完整读取快照，再一次性更换查看者归属。任何读取错误都保留原焦点。
+      const current = switchable && (id == null || id === '') ? null : snapshot(id)
+      entry.botId = current?.botId ?? null
+      return current
     }
-    return { snapshot: current, unsubscribe }
+    const current = setFocus(botId)
+    listeners.add(entry)
+    function unsubscribe() {
+      listeners.delete(entry)
+    }
+    function focus(id) {
+      check(listeners.has(entry), '工作台订阅已关闭', 404)
+      return setFocus(id)
+    }
+    return Object.freeze(switchable ? { snapshot: current, unsubscribe, focus } : { snapshot: current, unsubscribe })
+  }
+
+  function subscribe(botId, listener, { onClose } = {}) {
+    return register(listener, botId, onClose, false)
+  }
+
+  function subscribeWorkbench(listener, { botId, onClose } = {}) {
+    return register(listener, botId, onClose, true)
+  }
+
+  function closeEntry(entry) {
+    if (!listeners.delete(entry)) return
+    try {
+      entry.onClose?.()
+    } catch (error) {
+      console.warn('[Agy Bot] 关闭订阅回调异常', entry.botId, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+    }
   }
 
   function closeBot(botId) {
     lastErrors.delete(botId)
-    const subscribers = listeners.get(botId)
-    listeners.delete(botId)
-    if (!subscribers?.size) return
-    for (const entry of [...subscribers]) {
-      try {
-        entry.onClose?.()
-      } catch (error) {
-        console.warn('[Agy Bot] 关闭订阅回调异常', botId, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
-      }
+    for (const entry of [...listeners]) {
+      if (entry.botId !== botId) continue
+      if (entry.switchable) entry.botId = null
+      else closeEntry(entry)
     }
   }
 
   function close() {
-    for (const botId of [...listeners.keys()]) closeBot(botId)
+    for (const entry of [...listeners]) closeEntry(entry)
     lastErrors.clear()
   }
 
-  return Object.freeze({ emit, notifyState, refreshState, hasViewers, snapshot, subscribe, closeBot, close })
+  return Object.freeze({ emit, notifyState, refreshState, hasViewers, snapshot, subscribe, subscribeWorkbench, closeBot, close })
 }
