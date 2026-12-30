@@ -27,8 +27,8 @@ async function jsonBody(req, fileRequest) {
 }
 
 /**
- * 薄 HTTP 路由层：仅做 JSON 请求体解包、参数校验与路由分发，
- * 统一委派给 Workbench（常规接口返回载荷由 server 序列化，GET /stream 交由 SSE 适配器接管）。
+ * HTTP 路由负责解析 JSON、校验参数与分发请求。常规业务委派给 Workbench，
+ * 事件流订阅、焦点切换与关闭委派给 SSE 适配器。
  */
 export async function api(req, url, { workbench, sse, res, version, csrfToken }) {
   const method = req.method
@@ -48,7 +48,13 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
   }
   const route = method + ' ' + url.pathname
   switch (route) {
-    case 'GET /api/health': return { ok: true, version, sync: workbench.getSyncStatus() }
+    case 'GET /api/health': return { ok: true, version, sync: workbench.getSyncStatus(), activeStreams: sse.activeCount() }
+    case 'GET /api/stream':
+      return sse.subscribeWorkbench(url.searchParams.get('clientId'), url.searchParams.get('botId'), res)
+    case 'PUT /api/stream/focus':
+      check(body.botId == null || typeof body.botId === 'string', '分身标识无效')
+      return sse.focus(body.clientId, body.botId)
+    case 'POST /api/stream/close': return sse.closeClient(body.clientId)
     case 'POST /api/sync-host': return workbench.syncHost()
     case 'GET /api/engines': return { engines: await workbench.probeEngines() }
     case 'GET /api/outbox': return { outbox: workbench.listOutbox() }
@@ -145,7 +151,7 @@ export async function api(req, url, { workbench, sse, res, version, csrfToken })
       return workbench.schedules(id, body.schedules)
     }
     case 'GET /messages': return { messages: workbench.listMessages(id) }
-    case 'GET /stream': return sse.subscribe(id, res)
+    case 'GET /stream': return sse.subscribe(id, res, { clientId: url.searchParams.get('clientId') ?? undefined })
     case 'POST /messages': return workbench.postMessage(id, body)
     case 'POST /abort': return workbench.abortTurn(id, body.runId)
     case 'POST /mark-read': return workbench.markRead(id)

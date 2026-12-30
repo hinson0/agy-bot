@@ -402,7 +402,7 @@ test('前端更新逻辑执行验证：失败回滚不误刷页面、检查异�
     Date,
     AbortController,
     document: { createTextNode: text => makeNode('#text', text) },
-    window: { location: { reload() { reloads++ } } },
+    window: { location: { reload() { reloads++ } }, addEventListener() {} },
     navigator: { clipboard: { async writeText() {} } },
     $: sel => dom.get(sel),
     el: (tag, attrs = {}, ...children) => {
