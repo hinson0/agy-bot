@@ -1,11 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Store, getDataDir, redactSecrets } from '../store/index.mjs'
-import { check } from '../store/files.mjs'
+import { check, exists, read, save } from '../store/files.mjs'
 import { api } from './api.mjs'
 import { createStreams } from './streams.mjs'
 import { getSyncRoot, syncHost } from '../host-sync/sync.mjs'
@@ -44,11 +44,12 @@ function isAllowedHostFrameOrigin(origin) {
     (typeof origin === 'string' && /^(?:plugin|vscode-webview):\/\//i.test(origin))
 }
 
-function authorize(req, url, { hostToken, csrf, session, requireReadAuth }, cookieName) {
+function authorize(req, url, { hostToken, localToken, csrf, session, requireReadAuth }, cookieName) {
   const headers = req.headers
   const origin = headers.origin
   const providedToken = headers['x-sidecar-token'] ?? (req.method === 'GET' ? url.searchParams.get('token') : undefined)
   const validToken = matches(providedToken, hostToken)
+  const validLocalToken = matches(headers['x-agy-bot-local-token'], localToken)
   const sameOrigin = (origin === undefined || origin === 'http://' + headers.host) &&
     headers['sec-fetch-site'] !== 'cross-site'
   const trustedHostFrame = requireReadAuth && validToken && isAllowedHostFrameOrigin(origin)
@@ -57,11 +58,13 @@ function authorize(req, url, { hostToken, csrf, session, requireReadAuth }, cook
   const cookie = headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(cookieName + '='))
   const validSession = matches(cookie?.slice(cookieName.length + 1), session)
   const validCsrf = matches(headers['x-agy-bot-csrf'], csrf)
-  check(validToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
+  check(validToken || validLocalToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
 }
 
 export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(env), schedulerOptions } = {}) {
-  const store = new Store(getDataDir(env))
+  const dataDir = getDataDir(env)
+  const runtimePath = join(dataDir, 'runtime.json')
+  const store = new Store(dataDir)
   const host = {
     sync() {
       this.status = syncHost({ store, syncRoot })
@@ -76,6 +79,7 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
   })
   const auth = {
     hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
+    localToken: randomToken(),
     requireReadAuth: Boolean(env.ANTIGRAVITY_SIDECAR_UI_TOKEN),
     csrf: randomToken(),
     session: randomToken()
@@ -129,9 +133,22 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
     }
   })
-  server.once('listening', scheduler.start)
+  server.once('listening', () => {
+    scheduler.start()
+    const addr = server.address()
+    if (addr && typeof addr === 'object' && Number.isInteger(addr.port)) {
+      try {
+        save(runtimePath, JSON.stringify({ port: addr.port, token: auth.localToken, pid: process.pid }) + '\n')
+      } catch { /* 运行态端点写入失败不阻塞主服务 */ }
+    }
+  })
   const close = server.close.bind(server)
   server.close = callback => {
+    try {
+      if (exists(runtimePath) && JSON.parse(read(runtimePath))?.token === auth.localToken) {
+        rmSync(runtimePath, { force: true })
+      }
+    } catch { /* 忽略关闭清理异常 */ }
     const drained = Promise.allSettled([scheduler.stop(), streams.close()])
     return close(async error => {
       try {

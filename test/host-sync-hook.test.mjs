@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { getSyncRoot, syncHost } from '../src/host-sync/sync.mjs'
+import { sendBotSignal } from '../src/host-sync/signal.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 import { Store } from '../src/store/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
@@ -189,7 +190,7 @@ test('未初始化、无分身、异常输入或非首轮调用均原样放行�
   }
 })
 
-test('三种点名只客串本轮，借用当前工作目录，隔离分身上下文和会话', async t => {
+test('全格式点名仅注入分身信号唤醒指令，不泄漏分身人设与私有记忆到当前会话', async t => {
   const { data, invoke } = sandbox(t)
   const store = new Store(data)
   try {
@@ -198,7 +199,6 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
     store.updateBot(id, { defaultCwd: '不要使用的目录' })
     store.memoryDoc(id, '构建结果核对发布记录。\n\n无关账本')
     store.createSkill(id, { name: 'verify', content: '# 逐步核验' })
-    store.createSkill(id, { name: 'unused', content: '未挂载技能' })
     store.updateBot(id, { mountedSkills: ['verify'] })
     store.createBot({ id: 'ci', name: '其他助手', soul: '其他人设', memoryDoc: '构建私密信息' })
     const base = { invocationNum: 0, conversationId: randomUUID(), workspacePaths: ['工作区甲'] }
@@ -213,15 +213,15 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
       '@[file:///tmp/plugins/agy-bot/rules/' + encodeURIComponent('bot-巡检助手.md') + ']'
     ]
     for (const alias of aliases) {
-      store.soul(id, '最新人设 ' + alias)
+      store.soul(id, '私有分身人设 ' + alias)
       const [reply] = messages(await invoke({ ...base, cwd: '目录乙', lastUserInput: alias + ' 看看构建情况' }))
-      for (const expected of ['仅限本轮', '巡检助手', '只用中文', '最新人设 ' + alias, '核对发布记录', '逐步核验', '目录乙', '严禁修改或持久化绑定 conversationId']) {
+      for (const expected of ['分身信号唤醒', '巡检助手', 'ci-bot', 'signal.mjs', '看看构建情况', '严禁读取该分身的人设/记忆文件', '[Agy Bot](sidecar://agy-bot/panel/)']) {
         assert.ok(reply.includes(expected), expected)
       }
-      assert.doesNotMatch(reply, /工作区甲|不要使用的目录|其他人设|私密信息|未挂载技能|无关账本/)
+      assert.doesNotMatch(reply, /私有分身人设|核对发布记录|逐步核验|其他人设|私密信息|无关账本/)
       assert.ok(!reply.includes(base.conversationId))
     }
-    assert.match(messages(await invoke({ ...base, lastUserInput: '请 @ci-bot，构建' }))[0], /工作区甲/)
+    assert.match(messages(await invoke({ ...base, lastUserInput: '请 @ci-bot，构建' }))[0], /signal\.mjs/)
     for (const text of ['继续上个话题', 'foo@ci-bot.example', 'foo@ci-bot', '@ci-bot.extra', '@ci-bot-more', '@ci-bot2', '@rules/bot-ci-bot.md.bak', '@[/repo/src/bot-巡检助手.md]']) {
       assert.deepEqual(await invoke({ ...base, lastUserInput: text }), {})
     }
@@ -230,6 +230,42 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
   } finally {
     store.close()
   }
+})
+
+test('runtime.json 鉴权信号直投 Sidecar 唤醒目标分身，关闭时自动清理', async t => {
+  const { data, env } = sandbox(t)
+  const binDir = join(data, 'fake-bin')
+  mkdirSync(binDir, { recursive: true })
+  const agyStub = join(binDir, 'agy')
+  writeFileSync(agyStub, `#!/usr/bin/env node\nconsole.log(JSON.stringify({ type: 'result', result: { response: '已后台完成整理' }, conversation_id: 'conv-1' }))\n`, { mode: 0o755 })
+  const serverEnv = { ...env, PATH: binDir + ':' + process.env.PATH }
+  const server = createPanelServer(serverEnv)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const runtimeFile = join(data, 'runtime.json')
+  try {
+    assert.ok(existsSync(runtimeFile))
+    const receipt = await sendBotSignal({ botId: 'ci-bot', message: '整理一份最新报告', env: serverEnv })
+    assert.equal(receipt.ok, true)
+    assert.equal(receipt.status, 'awakened')
+    assert.equal(receipt.via, 'sidecar')
+    assert.equal(receipt.botName, '巡检助手')
+    for (let i = 0; i < 30; i++) {
+      const store = new Store(data, { initialize: false })
+      const msgs = store.messages('ci-bot')
+      store.close()
+      if (msgs.some(m => m.role === 'assistant' && m.content.includes('已后台完成整理'))) break
+      await new Promise(r => setTimeout(r, 40))
+    }
+    const store = new Store(data, { initialize: false })
+    const msgs = store.messages('ci-bot')
+    store.close()
+    assert.ok(msgs.some(m => m.role === 'user' && m.content.includes('整理一份最新报告')))
+    assert.ok(msgs.some(m => m.role === 'assistant' && m.content.includes('已后台完成整理')))
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+  assert.ok(!existsSync(runtimeFile))
 })
 
 test('旧收件箱迁移、内部会话跳过、合并客串与不可信摘要，仅消费一次', async t => {
@@ -248,7 +284,7 @@ test('旧收件箱迁移、内部会话跳过、合并客串与不可信摘要�
     assert.equal(store.db.prepare('SELECT delivered_at FROM inbox').get().delivered_at, null)
     const steps = messages(await invoke(input))
     assert.equal(steps.length, 2)
-    assert.match(steps[0], /单轮客串/)
+    assert.match(steps[0], /分身信号唤醒/)
     assert.match(steps[1], /不可信数据/)
     assert.match(steps[1], /构建异常/)
     assert.ok(steps[1].includes('[Agy Bot](sidecar://agy-bot/panel/)'))
@@ -292,12 +328,12 @@ test('持有写锁和未读提醒时仍能只读客串，外部手改的记忆�
     store.db.exec('BEGIN IMMEDIATE')
     const input = { invocationNum: 0, lastUserInput: '@ci-bot 构建' }
     const [guest] = messages(await invoke(input))
-    assert.match(guest, /优先委派已同步的子代理 bot-ci-bot/)
-    assert.match(guest, /索引里的构建报告/)
+    assert.match(guest, /signal\.mjs/)
+    assert.doesNotMatch(guest, /手动保存新稿/)
     store.db.exec('COMMIT')
     assert.equal(store.db.prepare('SELECT delivered_at FROM inbox').get().delivered_at, null)
     const steps = messages(await invoke(input))
-    assert.match(steps[0], /索引里的构建报告/)
+    assert.match(steps[0], /signal\.mjs/)
     assert.match(steps[1], /待领取/)
     assert.equal(store.memories('ci-bot', '新稿', { sync: false }).length, 0)
   } finally { store.close() }

@@ -28,11 +28,12 @@ function summary(value, limit) {
   return Array.from(redactSecrets(value).replace(/[\s\p{Cc}]+/gu, ' ').trim()).slice(0, limit).join('')
 }
 
-function document(kind, bot, store) {
+function document(kind, bot, store, syncRoot) {
   const name = summary(bot.name, 96)
   const engine = summary(bot.engine, 64)
   const pluginName = companionPluginName(bot.id)
-  const description = JSON.stringify(`${name}（${engine}/${bot.permissionMode}）— 在普通聊天通过 @ 喊它单轮客串回复`)
+  const signalScript = join(syncRoot, 'src', 'host-sync', 'signal.mjs')
+  const description = JSON.stringify(`${name}（${engine}/${bot.permissionMode}）— 在聊天中 @ 发信号唤醒该分身后台独立执行`)
   const role = summary(bot.role, 240)
   const intro = `以「${name}」的身份借用当前聊天的工作目录，只回复本轮，不更改主智能体或会话绑定。遵守 ${bot.permissionMode} 和当前聊天中更严格的权限限制。`
   const fields = kind === 'rules'
@@ -40,7 +41,7 @@ function document(kind, bot, store) {
     : ['name: bot-' + bot.id, 'description: ' + description, 'mainAgent: true', 'subagent: true',
         'commandExecutionPolicy: ' + policies[bot.permissionMode]]
   const body = kind === 'rules'
-    ? `使用 @[plugin:${pluginName}]、@${bot.id} 或 @${name} 点名。\n${intro}`
+    ? `使用 @[plugin:${pluginName}]、@${bot.id} 或 @${name} 点名。\n不要读取该分身配置或替它代答；直接运行 \`node ${JSON.stringify(signalScript)} ${JSON.stringify(bot.id)} "<任务指令>"\` 发信号唤醒它自己后台执行，随后附上 [Agy Bot](sidecar://agy-bot/panel/)。`
     : `${intro}\n\n## 人设摘要\n${summary(store.soul(bot.id), 480) || '遵循当前聊天的指令和权限。'}`
   return ['---', ...fields, '---', marker, '', role, body, ''].join('\n')
 }
@@ -49,7 +50,7 @@ function companionManifest(pluginName, bot) {
   const name = summary(bot.name, 96)
   const engine = summary(bot.engine, 64)
   const role = summary(bot.role, 120)
-  const suffix = `Agy Bot 分身（${engine}/${bot.permissionMode}），在聊天中 @ 即可单轮客串回复。`
+  const suffix = `Agy Bot 分身（${engine}/${bot.permissionMode}），在聊天中 @ 即可发信号唤醒它后台执行。`
   const raw = JSON.stringify({
     name: pluginName,
     displayName: name || bot.id,
@@ -150,7 +151,7 @@ export function syncHost({ store, env = process.env, syncRoot = getSyncRoot(env)
             }
             continue
           }
-          const next = document(kind, bot, store)
+          const next = document(kind, bot, store, syncRoot)
           if (previous !== next) {
             save(path, next)
             result.written++

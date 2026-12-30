@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { Store, compileBotContext, getDataDir, redactSecrets } from '../src/store/index.mjs'
+import { join } from 'node:path'
+import { Store, getDataDir, redactSecrets } from '../src/store/index.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 import { companionPluginName, ruleFileNames } from '../src/host-sync/names.mjs'
+import { getSyncRoot } from '../src/host-sync/sync.mjs'
 
 function decodeChip(value) {
   try {
@@ -74,16 +76,14 @@ function mention(text, bots) {
   }
 }
 
-function guestReply(store, { bot, query }, input) {
-  const workspace = Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : undefined
-  const cwd = [input.cwd, workspace].find(path => typeof path === 'string' && path.trim())
-  const context = compileBotContext({ store, botId: bot.id, query, sync: false })
+function signalInstruction({ bot, query }) {
+  const signalScript = join(getSyncRoot(), 'src', 'host-sync', 'signal.mjs')
+  const task = redactSecrets(query || '请按你的职责处理当前请求')
   return redactSecrets([
-    `【单轮客串回复】仅限本轮以「${bot.name}」身份回答用户这一句。执行引擎为 ${bot.engine}，权限上限为 ${bot.permissionMode}，不得放宽当前聊天权限。`,
-    `优先委派已同步的子代理 bot-${bot.id} 或按该分身配置执行；分身完整上下文已注入下方，无需额外检查伴生插件目录。`,
-    '借用当前聊天的工作目录 cwd ' + (cwd ? JSON.stringify(cwd) : '（沿用当前工作区）') + '，不要切换到分身默认工作目录。',
-    '严禁修改或持久化绑定 conversationId。下一轮恢复原主智能体，不延续本轮身份和私有上下文。',
-    context
+    `【分身信号唤醒】用户点名了常驻分身「${bot.name}」（标识: ${bot.id}，引擎: ${bot.engine}）。`,
+    '严禁读取该分身的人设/记忆文件，严禁在当前会话替它检索、思考或代答！你只需发一个信号唤醒它自己后台执行。',
+    `立即运行一次信号命令（若用户引用了当前对话上下文，把必要上下文摘要拼入消息参数）：node ${JSON.stringify(signalScript)} ${JSON.stringify(bot.id)} ${JSON.stringify(task)}`,
+    '收到 awakened 回执后，用一句话告诉用户已通知「' + bot.name + '」在后台自己处理，并附上 [Agy Bot](sidecar://agy-bot/panel/) 查看实时进度与结果。'
   ].join('\n\n'))
 }
 
@@ -113,7 +113,7 @@ function preInvocation(input) {
     if (!bots.length) return {}
     const messages = []
     const guest = text.includes('@') && mention(text, bots)
-    if (guest) messages.push(guestReply(store, guest, input))
+    if (guest) messages.push(signalInstruction(guest))
     try {
       const { rows, remaining } = store.consumeInbox()
       if (rows.length) messages.push(reminder(rows, remaining))
