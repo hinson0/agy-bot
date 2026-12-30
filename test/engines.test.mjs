@@ -29,7 +29,8 @@ if (args[0] === '--version') {
 } else {
   const input = readFileSync(0, 'utf8').trim()
   const record = { cwd: process.cwd(), args, input, pid: process.pid,
-    internal: process.env.AGY_BOT_INTERNAL, leaked: Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN) }
+    internal: process.env.AGY_BOT_INTERNAL,
+    leaked: Boolean(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || process.env.ANTIGRAVITY_LS_ADDRESS) }
   writeFileSync(join(process.env.TEST_DIR, id + '.json'), JSON.stringify(record))
   const agy = id === 'agy.mjs'
   if (process.env.FAIL) {
@@ -44,6 +45,10 @@ if (args[0] === '--version') {
   if (process.env.FINAL_ONLY) {
     if (agy) send({conversation_id:'one',response:'完整回复'})
     else send({type:'item.completed',item:{type:'agent_message',text:'完整回复'}})
+    process.exit(0)
+  }
+  if (process.env.STRUCTURED_ERROR) {
+    send({ event: 'result', result: { status: 'ERROR', error: process.env.STRUCTURED_ERROR } })
     process.exit(0)
   }
   const wait = input.includes('等待')
@@ -72,7 +77,10 @@ if (args[0] === '--version') {
 
 function fixture(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-engines-')))
-  const env = { TEST_DIR: dir, PLUGIN_DATA: dir, PLUGIN_ROOT: join(dir, 'plugin'), ANTIGRAVITY_SIDECAR_UI_TOKEN: randomUUID() }
+  const env = {
+    TEST_DIR: dir, PLUGIN_DATA: dir, PLUGIN_ROOT: join(dir, 'plugin'),
+    ANTIGRAVITY_SIDECAR_UI_TOKEN: randomUUID(), ANTIGRAVITY_LS_ADDRESS: 'http://127.0.0.1:9999'
+  }
   for (const id of ['agy', 'codex', 'demo']) {
     const path = join(dir, id + '.mjs')
     writeFileSync(path, stub, { mode: 0o700 })
@@ -124,7 +132,8 @@ for (const engine of ['agy', 'codex']) {
         assert.equal(data.event, 'user')
         assert.ok(data.message.content.startsWith(internalMarker))
         assert.ok(data.message.content.endsWith('巡检'))
-        assert.deepEqual(args.slice(0, 5), ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json'])
+        assert.ok(!args.includes('--print'))
+        assert.deepEqual(args.slice(0, 4), ['--input-format', 'stream-json', '--output-format', 'stream-json'])
         assert.equal(args[args.indexOf('--mode') + 1], ['plan', 'accept-edits', 'auto'][index])
         assert.equal(args.includes('--sandbox'), index < 2)
         assert.equal(args.includes('--dangerously-skip-permissions'), index === 2)
@@ -402,4 +411,39 @@ test('长 PEM 分片在 SSE 增量、未闭合时重连快照和最终回复中�
     release.resolve()
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+test('agy 模型与思考档位正交规范化，且透传脱敏后的结构化错误', async t => {
+  const { store, bot, env, record } = fixture(t)
+  store.updateBot(bot.id, { engine: 'agy', model: 'gemini-4-carbon-medium', effort: 'high' })
+  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '测试正交', env })
+  let args = record('agy').args
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-carbon')
+  assert.equal(args[args.indexOf('--effort') + 1], 'high')
+  assert.ok(!args.includes('--print'))
+
+  store.updateBot(bot.id, { model: 'gemini-4-carbon-medium', effort: 'default' })
+  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '保留后缀', env })
+  args = record('agy').args
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-carbon-medium')
+  assert.ok(!args.includes('--effort'))
+
+  store.updateBot(bot.id, { model: 'gemini-pro-orchestrator', effort: 'high' })
+  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '忽略思考档位', env })
+  args = record('agy').args
+  assert.equal(args[args.indexOf('--model') + 1], 'gemini-pro-orchestrator')
+  assert.ok(!args.includes('--effort'))
+
+  const secret = randomUUID()
+  await assert.rejects(
+    runBotTurn({
+      store, bot: store.getBot(bot.id), prompt: '触发结构化错误',
+      env: { ...env, STRUCTURED_ERROR: 'invalid model token=' + secret }
+    }),
+    error => {
+      assert.match(error.message, /引擎执行失败：invalid model token=\[REDACTED\]/)
+      assert.ok(!error.message.includes(secret))
+      return true
+    }
+  )
 })

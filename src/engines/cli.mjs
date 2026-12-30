@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { redactSecrets } from '../store/files.mjs'
@@ -12,7 +13,10 @@ function executable({ id, fallback }, env) {
   const override = env[id.toUpperCase() + '_BIN']
   const paths = (env.PATH ?? process.env.PATH ?? '').split(delimiter)
     .filter(isAbsolute).map(dir => join(dir, id))
-  for (const path of override ? [resolve(override)] : [...paths, fallback]) {
+  const extraDirs = process.platform === 'win32'
+    ? []
+    : [join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].map(dir => join(dir, id))
+  for (const path of override ? [resolve(override)] : [...paths, ...extraDirs, fallback]) {
     if (!path) continue
     try {
       accessSync(path, constants.X_OK)
@@ -20,6 +24,18 @@ function executable({ id, fallback }, env) {
     } catch { /* 继续尝试下一个安装位置 */ }
   }
   throw new Error('未找到可执行的 ' + id + '，请检查安装位置和 PATH')
+}
+
+function summarizeDiagnostic(raw) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.includes('-----BEGIN')) return ''
+  const lines = redactSecrets(raw)
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !/^warning:/i.test(line))
+  if (!lines.length) return ''
+  const picked = lines.find(line => /^error:/i.test(line)) ?? lines.at(-1)
+  const compact = picked.replace(/\s+/g, ' ').trim()
+  return compact.length > 180 ? compact.slice(0, 179) + '…' : compact
 }
 
 export function abortProcess(runId) {
@@ -54,7 +70,7 @@ async function execute(spec, args, { env = process.env, cwd, signal, runId = ran
   const bin = executable(spec, env)
   const childEnv = { ...process.env, ...env }
   for (const key of Object.keys(childEnv)) {
-    if (key.startsWith('ANTIGRAVITY_SIDECAR_') || key === 'PLUGIN_DATA') delete childEnv[key]
+    if (key.startsWith('ANTIGRAVITY_SIDECAR_') || key === 'PLUGIN_DATA' || key === 'ANTIGRAVITY_LS_ADDRESS') delete childEnv[key]
   }
   const child = spawn(bin, args, {
     cwd, env: childEnv, detached: grouped, windowsHide: true,
@@ -112,7 +128,11 @@ async function execute(spec, args, { env = process.env, cwd, signal, runId = ran
       // 截断时丢弃可能缺少凭据前缀的首行，私钥块不保留任何片段。
       const tail = stderr.toString('utf8')
       const diagnostic = privateBlock ? '[REDACTED]' : redactSecrets(truncated ? tail.replace(/^[^\n]*\n?/, '') : tail)
-      throw Object.assign(new Error('引擎异常退出，请检查登录、模型、权限和网络连接'), { code, diagnostic })
+      const hint = privateBlock ? '' : summarizeDiagnostic(diagnostic)
+      throw Object.assign(
+        new Error(hint ? '引擎异常退出：' + hint : '引擎异常退出，请检查登录、模型、权限和网络连接'),
+        { code, diagnostic }
+      )
     }
     return code
   } finally {
@@ -150,7 +170,10 @@ async function stream(spec, ctx) {
     if (!data || typeof data !== 'object') return
     const event = spec.parse(data)
     if (!event) return
-    if (event.failed) throw new Error('引擎执行失败，请检查登录、模型、权限和网络连接')
+    if (event.failed) {
+      const hint = typeof event.error === 'string' ? summarizeDiagnostic(event.error) : ''
+      throw new Error(hint ? '引擎执行失败：' + hint : '引擎执行失败，请检查登录、模型、权限和网络连接')
+    }
     if (typeof event.session === 'string' && event.session) engineSessionId = event.session
     if (typeof event.delta === 'string') {
       pending += event.delta

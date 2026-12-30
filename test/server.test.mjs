@@ -60,7 +60,15 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
       for (const file of ['/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
     }
-    if (path === '/app.js') assert.doesNotMatch(body, /innerHTML/)
+    if (path === '/app.js') {
+      assert.doesNotMatch(body, /innerHTML/)
+      assert.ok(body.includes('dataset.theme'))
+    }
+    if (path === '/app.css') {
+      assert.ok(body.includes('--ab-muted'))
+      assert.ok(!body.includes('var(--secondary)'))
+      assert.ok(body.includes(':root[data-theme="dark"]'))
+    }
   }
   await session(request, '/sidebar?token=' + auth['X-Sidecar-Token'])
 })

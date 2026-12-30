@@ -26,7 +26,10 @@ export const codexDriver = cliDriver({
     switch (data.type) {
       case 'thread.started': return { session: data.thread_id ?? data.threadId }
       case 'turn.failed':
-      case 'error': return { failed: true }
+      case 'error': return {
+        failed: true,
+        error: data.error?.message ?? (typeof data.error === 'string' ? data.error : data.message)
+      }
       case 'turn.completed': return { final: data.response ?? data.text }
       case 'item.completed': return data.item?.type === 'agent_message' ? { item: data.item.text } : null
       case 'agent_message': return { item: data.text ?? data.message }

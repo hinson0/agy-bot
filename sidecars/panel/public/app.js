@@ -2,6 +2,37 @@
 
 const $ = selector => document.querySelector(selector)
 const all = selector => document.querySelectorAll(selector)
+const colorSchemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
+
+function syncTheme() {
+  const root = document.documentElement
+  const hostBg = getComputedStyle(root).getPropertyValue('--background')?.trim() || ''
+  if (hostBg) {
+    const probe = document.createElement('span')
+    probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background)'
+    root.append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    const nums = (color.match(/[\d.]+/g) || []).map(Number)
+    if (nums.length >= 3) {
+      const scale = color.startsWith('color(') ? 1 : 255
+      const [r, g, b] = nums.slice(0, 3).map(v => v / scale)
+      const theme = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5 ? 'dark' : 'light'
+      if (root.dataset.theme !== theme) root.dataset.theme = theme
+      return
+    }
+  }
+  const fallback = colorSchemeQuery?.matches ? 'dark' : 'light'
+  if (root.dataset.theme !== fallback) root.dataset.theme = fallback
+}
+
+syncTheme()
+if (typeof MutationObserver === 'function') {
+  new MutationObserver(syncTheme).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['style']
+  })
+}
+colorSchemeQuery?.addEventListener?.('change', syncTheme)
 const element = (tag, text = '') => {
   const node = document.createElement(tag)
   node.textContent = text
