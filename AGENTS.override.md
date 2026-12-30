@@ -9,6 +9,8 @@
 3. **本机订阅直连与零密钥落盘**：直接复用本机已登录的 `agy`、`codex` 等 Agent CLI 运行时，严禁拦截、落盘或打印 OAuth Token、API Key 及系统凭据。
 4. **Webview 防缓存与主题对比度**：UI Sidecar 静态资源统一返回 `Cache-Control: no-store, max-age=0` 且 HTML 引用带 `?v=<version>`；次要文字使用 `color-mix(in srgb, var(--text) 72%..82%, var(--bg))` 保障深浅主题可读性。
 5. **公开发布脱敏**：提交与推送前确保仓库与文档零本机用户名、零绝对个人路径、零内部项目名或私有域名。
+6. **禁止更新大版本号**：`plugin.json`、`package.json` 与 Release 标签维持 `0.x.y`，未经用户明确要求不得升级主版本号（`major`）。
+7. **版本更新走发布升级**：后续所有版本变更统一通过合入 `main`、递增 `0.x.y` 版本号并发布 GitHub Release 后走插件升级流程更新，禁止再通过 `agy plugin install <本地目录>` 直接覆盖本机已安装插件。
 
 ## Agent skills
 
