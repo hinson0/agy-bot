@@ -428,12 +428,15 @@ function safeExternalUrl(raw) {
 
 const inlinePattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(https?:\/\/[^\s<>()]+)/g
 
-function appendInline(parent, text) {
+function appendInline(parent, text, depth = 0) {
   const source = String(text ?? '')
+  if (depth >= 8) {
+    if (source) parent.append(document.createTextNode(source))
+    return
+  }
   let cursor = 0
-  inlinePattern.lastIndex = 0
-  let match
-  while ((match = inlinePattern.exec(source))) {
+  // matchAll 每次调用独立克隆正则实例，避免递归调用重置共享 lastIndex 触发死循环。
+  for (const match of source.matchAll(inlinePattern)) {
     if (match.index > cursor) parent.append(document.createTextNode(source.slice(cursor, match.index)))
     const [full, code, linkLabel, linkHref, bold, strike, italic, bareUrl] = match
     if (code !== undefined) {
@@ -448,22 +451,22 @@ function appendInline(parent, text) {
         anchor.href = href
         anchor.target = '_blank'
         anchor.rel = 'noopener noreferrer'
-        appendInline(anchor, linkLabel)
+        appendInline(anchor, linkLabel, depth + 1)
         parent.append(anchor)
       } else {
         parent.append(document.createTextNode(full))
       }
     } else if (bold !== undefined) {
       const strong = element('strong')
-      appendInline(strong, bold)
+      appendInline(strong, bold, depth + 1)
       parent.append(strong)
     } else if (strike !== undefined) {
       const del = element('del')
-      appendInline(del, strike)
+      appendInline(del, strike, depth + 1)
       parent.append(del)
     } else if (italic !== undefined) {
       const em = element('em')
-      appendInline(em, italic)
+      appendInline(em, italic, depth + 1)
       parent.append(em)
     } else if (bareUrl !== undefined) {
       const tailMatch = /[.,;:!?，。；：！？]+$/.exec(bareUrl)
@@ -638,6 +641,7 @@ function renderMarkdown(container, raw) {
       para.push(cur)
       i++
     }
+    if (!para.length) para.push(lines[i++])
     para.forEach((part, idx) => {
       if (idx) p.append(element('br'))
       appendInline(p, part)
