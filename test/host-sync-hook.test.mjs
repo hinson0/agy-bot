@@ -44,9 +44,10 @@ function messages(response) {
   })
 }
 
-test('宿主同步随分身创建、改名、人设变更和删除，手动修复需要鉴权', async t => {
-  const { plugin, env } = sandbox(t)
+test('宿主同步随分身创建、改名、造型配色、人设变更和删除，手动修复需要鉴权', async t => {
+  const { root, plugin, env } = sandbox(t)
   assert.equal(getSyncRoot({}), join(homedir(), '.gemini', 'config', 'plugins', 'agy-bot'))
+  assert.equal(getSyncRoot({ PLUGIN_ROOT: join(root, 'plugins', 'other-plugin') }), join(root, 'plugins', 'agy-bot'))
   assert.equal(getSyncRoot(env), plugin)
   const server = createPanelServer(env)
   server.listen(0, '127.0.0.1')
@@ -58,27 +59,54 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     assert.equal(response.status, 200)
     return response.json()
   }
-  const rule = join(plugin, 'rules', 'bot-writer.md')
+  const initialRule = join(plugin, 'rules', 'bot-审阅-甲-假字段-值.md')
+  const renamedRule = join(plugin, 'rules', 'bot-编辑.md')
   const agent = join(plugin, 'agents', 'bot-writer.md')
+  const companion = join(root, 'agy-bot-writer')
   const read = path => readFileSync(path, 'utf8')
   try {
     assert.ok(existsSync(join(plugin, 'agents', 'bot-ci-bot.md')))
+    assert.ok(existsSync(join(plugin, 'rules', 'bot-巡检助手.md')))
+    assert.ok(existsSync(join(root, 'agy-bot-ci-bot', 'plugin.json')))
+    assert.equal(JSON.parse(read(join(root, 'agy-bot-ci-bot', 'plugin.json'))).displayName, '巡检助手')
+
+    const autoBot = await call('/bots', 'POST', { name: 'AI 日常新闻' })
+    assert.match(autoBot.bot.id, /^ai-[0-9a-f]{6}$/)
+    assert.ok(existsSync(join(plugin, 'rules', 'bot-AI-日常新闻.md')))
+    assert.ok(existsSync(join(root, 'agy-bot-' + autoBot.bot.id, 'plugin.json')))
+    await call('/bots/' + autoBot.bot.id, 'DELETE')
+    assert.ok(!existsSync(join(root, 'agy-bot-' + autoBot.bot.id)))
+
     const name = '审阅 "甲"\n---\n假字段: 值'
     const created = await call('/bots', 'POST', { id: 'writer', name, role: '核对术语', soul: '先读原文' })
     assert.equal(created.sync.written, 2)
-    assert.match(read(rule), /^---\ntrigger: manual\ndescription: ".*"\n---\n/)
-    assert.match(JSON.parse(read(rule).split('\n')[2].slice('description: '.length)), /审阅 "甲" --- 假字段: 值（agy\/read-only）/)
-    assert.match(read(rule), /核对术语/)
-    assert.match(read(rule), /@writer/)
+    assert.equal(created.sync.companions.written, 1)
+    assert.match(read(initialRule), /^---\ntrigger: manual\ndescription: ".*"\n---\n/)
+    assert.match(JSON.parse(read(initialRule).split('\n')[2].slice('description: '.length)), /审阅 "甲" --- 假字段: 值（agy\/read-only）/)
+    assert.match(read(initialRule), /核对术语/)
+    assert.match(read(initialRule), /@\[plugin:agy-bot-writer\]/)
     assert.match(read(agent), /^---\nname: bot-writer\ndescription: ".*"\nmainAgent: true\nsubagent: true\ncommandExecutionPolicy: off\n---\n/)
     assert.match(read(agent), /先读原文/)
-    const renamed = await call('/bots/writer', 'PATCH', { name: '编辑', engine: 'codex', permissionMode: 'workspace-write' })
+    const manifest = JSON.parse(read(join(companion, 'plugin.json')))
+    assert.equal(manifest.name, 'agy-bot-writer')
+    assert.match(manifest.displayName, /审阅 "甲" --- 假字段: 值/)
+    assert.equal(manifest.logo, 'assets/logo.svg')
+    assert.ok(!existsSync(join(companion, 'rules', 'AGENTS.md')))
+
+    const renamed = await call('/bots/writer', 'PATCH', {
+      name: '编辑', engine: 'codex', permissionMode: 'workspace-write', mascot: 'radar', color: '#38bdf8'
+    })
     assert.ok(renamed.sync.ok)
+    assert.equal(renamed.sync.removed, 1)
+    assert.ok(!existsSync(initialRule))
     assert.match(read(agent), /commandExecutionPolicy: sandbox/)
-    for (const file of [rule, agent]) {
+    for (const file of [renamedRule, agent]) {
       assert.match(read(file), /编辑（codex\/workspace-write）/)
       assert.doesNotMatch(read(file), /审阅/)
     }
+    assert.equal(JSON.parse(read(join(companion, 'plugin.json'))).displayName, '编辑')
+    assert.match(read(join(companion, 'assets', 'logo.svg')), /#38bdf8/)
+
     await call('/bots/writer/soul', 'PUT', { content: '只核验引用' })
     assert.match(read(agent), /只核验引用/)
     assert.doesNotMatch(read(agent), /先读原文/)
@@ -92,13 +120,19 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     assert.equal((await call('/sync-host', 'POST')).written, 0)
     const userFiles = ['rules/custom.md', 'agents/custom.md', 'rules/bot-private.md', 'agents/bot-private.md']
     for (const file of userFiles) writeFileSync(join(plugin, file), '用户文件')
+    const userPlugin = join(root, 'agy-bot-custom-plugin')
+    mkdirSync(userPlugin)
+    writeFileSync(join(userPlugin, 'plugin.json'), '{"name":"agy-bot-custom-plugin"}')
     const deleted = await call('/bots/writer', 'DELETE')
     assert.equal(deleted.sync.removed, 2)
-    assert.ok(!existsSync(agent) && !existsSync(rule))
+    assert.equal(deleted.sync.companions.removed, 1)
+    assert.ok(!existsSync(agent) && !existsSync(renamedRule) && !existsSync(companion))
     for (const file of userFiles) assert.equal(read(join(plugin, file)), '用户文件')
-    assert.ok(existsSync(join(plugin, 'rules', 'bot-ci-bot.md')))
+    assert.equal(read(join(userPlugin, 'plugin.json')), '{"name":"agy-bot-custom-plugin"}')
+    assert.ok(existsSync(join(plugin, 'rules', 'bot-巡检助手.md')))
 
-    writeFileSync(rule, '保留同名文件')
+    const conflictRule = join(plugin, 'rules', 'bot-另一个编辑.md')
+    writeFileSync(conflictRule, '保留同名文件')
     const warnings = t.mock.method(console, 'warn', () => {})
     const collision = await call('/bots', 'POST', { id: 'writer', name: '另一个编辑' })
     assert.equal(collision.bot.id, 'writer')
@@ -107,7 +141,13 @@ test('宿主同步随分身创建、改名、人设变更和删除，手动修�
     assert.deepEqual((await call('/health', 'GET')).sync, collision.sync)
     assert.ok(warnings.mock.callCount())
     await call('/bots/writer', 'DELETE')
-    assert.equal(read(rule), '保留同名文件')
+    assert.equal(read(conflictRule), '保留同名文件')
+
+    const pluginCollision = await call('/bots', 'POST', { id: 'custom-plugin', name: '插件冲突' })
+    assert.equal(pluginCollision.sync.ok, false)
+    assert.match(pluginCollision.sync.errors[0], /已保留同名用户插件/)
+    await call('/bots/custom-plugin', 'DELETE')
+    assert.equal(read(join(userPlugin, 'plugin.json')), '{"name":"agy-bot-custom-plugin"}')
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
@@ -162,7 +202,16 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
     store.updateBot(id, { mountedSkills: ['verify'] })
     store.createBot({ id: 'ci', name: '其他助手', soul: '其他人设', memoryDoc: '构建私密信息' })
     const base = { invocationNum: 0, conversationId: randomUUID(), workspacePaths: ['工作区甲'] }
-    for (const alias of ['@CI-BOT', '@巡检助手', '@rules/bot-ci-bot.md']) {
+    const aliases = [
+      '@CI-BOT',
+      '@巡检助手',
+      '@rules/bot-巡检助手.md',
+      '@rules/bot-ci-bot.md',
+      '@[plugin:agy-bot-ci-bot]',
+      '@[Quote]\n@[plugin:agy-bot-ci-bot]',
+      '@[/tmp/plugins/agy-bot/rules/bot-巡检助手.md:L1]'
+    ]
+    for (const alias of aliases) {
       store.soul(id, '最新人设 ' + alias)
       const [reply] = messages(await invoke({ ...base, cwd: '目录乙', lastUserInput: alias + ' 看看构建情况' }))
       for (const expected of ['仅限本轮', '巡检助手', '只用中文', '最新人设 ' + alias, '核对发布记录', '逐步核验', '目录乙', '严禁修改或持久化绑定 conversationId']) {
@@ -172,7 +221,7 @@ test('三种点名只客串本轮，借用当前工作目录，隔离分身上�
       assert.ok(!reply.includes(base.conversationId))
     }
     assert.match(messages(await invoke({ ...base, lastUserInput: '请 @ci-bot，构建' }))[0], /工作区甲/)
-    for (const text of ['继续上个话题', 'foo@ci-bot.example', 'foo@ci-bot', '@ci-bot.extra', '@ci-bot-more', '@ci-bot2', '@rules/bot-ci-bot.md.bak']) {
+    for (const text of ['继续上个话题', 'foo@ci-bot.example', 'foo@ci-bot', '@ci-bot.extra', '@ci-bot-more', '@ci-bot2', '@rules/bot-ci-bot.md.bak', '@[/repo/src/bot-巡检助手.md]']) {
       assert.deepEqual(await invoke({ ...base, lastUserInput: text }), {})
     }
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM threads').get().n, 0)

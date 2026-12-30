@@ -1,10 +1,17 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 export function getDataDir(env = process.env) {
-  return env.PLUGIN_DATA || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-bot')
+  const custom = env.PLUGIN_DATA?.trim()
+  if (custom) {
+    return basename(dirname(custom)) === 'plugin_data' && basename(custom) !== 'agy-bot'
+      ? join(dirname(custom), 'agy-bot')
+      : custom
+  }
+  const appData = env.ANTIGRAVITY_APP_DATA_DIR?.trim() || join(homedir(), '.gemini', 'antigravity')
+  return join(appData, 'plugin_data', 'agy-bot')
 }
 
 export function check(condition, message, status = 400) {

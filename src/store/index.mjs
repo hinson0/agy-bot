@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { check, directory, exists, folders, getDataDir, read, redactSecrets, save, saveJson, slug, string } from './files.mjs'
 import { appendMessage, openDatabase, recallMemories, safeRollback, search, syncMemory } from './database.mjs'
 import { validatePlan } from '../scheduler/config.mjs'
+import { autoBotId } from '../host-sync/names.mjs'
 
 export { getDataDir, redactSecrets }
 
@@ -18,17 +19,26 @@ const seed = {
   memoryDoc: '巡检报告优先列出失败的测试和对应日志。\n\n构建成功不代表部署完成，需分别核实。'
 }
 
+const MASCOTS = ['visor', 'radar', 'owl', 'prism', 'core', 'bolt']
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
 function botConfig(input, current) {
   const now = new Date().toISOString()
   const data = { ...current, ...input }
   const { permissionMode = 'read-only', mountedSkills = [] } = data
+  const mascot = string(data.mascot ?? '')
+  const color = string(data.color ?? '').toLowerCase()
   check(['read-only', 'workspace-write', 'full-access'].includes(permissionMode), '权限档位无效')
   check(Array.isArray(mountedSkills), '挂载技能应为数组')
+  check(!mascot || MASCOTS.includes(mascot), '头像造型无效')
+  check(!color || COLOR_RE.test(color), '头像配色无效')
+  const name = string(data.name, true).trim()
   return {
-    id: slug(data.id === undefined ? randomUUID() : data.id),
-    name: string(data.name, true).trim(), role: string(data.role ?? ''),
+    id: slug(data.id === undefined ? autoBotId(name) : data.id),
+    name, role: string(data.role ?? ''),
     engine: string(data.engine ?? 'agy', true), model: string(data.model ?? 'default'),
     effort: string(data.effort ?? 'default'), defaultCwd: string(data.defaultCwd ?? ''),
+    mascot, color,
     permissionMode, mountedSkills: [...new Set(mountedSkills.map(slug))],
     unreadCount: current?.unreadCount ?? 0, createdAt: current?.createdAt ?? now, updatedAt: now
   }

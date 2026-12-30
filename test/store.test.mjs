@@ -22,6 +22,7 @@ function fixture(t) {
 test('数据根、全局用户档案、种子与首次初始化', t => {
   const { store, dataDir, botDir } = fixture(t)
   assert.equal(getDataDir({}), join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-bot'))
+  assert.equal(getDataDir({ PLUGIN_DATA: join(dataDir, 'plugin_data', 'other-plugin') }), join(dataDir, 'plugin_data', 'agy-bot'))
   assert.equal(readFileSync(join(dataDir, 'USER.md'), 'utf8'), '')
   assert.equal(store.userProfile('用中文'), '用中文')
   const [seed] = store.listBots()
@@ -56,7 +57,9 @@ test('分身 CRUD 只接收安全字段，拒绝路径穿越与软链接', t => 
   assert.throws(() => store.createBot(bot), /已存在/)
   assert.throws(() => store.updateBot(id, { permissionMode: 'admin' }), /权限/)
   assert.throws(() => store.updateBot(id, { id: 'ci-bot' }), /标识/)
-  const patch = { name: '编辑', engine: 'codex', permissionMode: 'workspace-write', defaultCwd: 'docs' }
+  assert.throws(() => store.updateBot(id, { mascot: 'dragon' }), /造型/)
+  assert.throws(() => store.updateBot(id, { color: 'red' }), /配色/)
+  const patch = { name: '编辑', engine: 'codex', permissionMode: 'workspace-write', defaultCwd: 'docs', mascot: 'radar', color: '#38bdf8' }
   const updated = store.updateBot(id, patch)
   assert.deepEqual(store.getBot(id), { ...bot, ...patch, updatedAt: updated.updatedAt })
   store.addMemory(id, '独立的笔记')
