@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createEventHub } from '../src/workbench/event-hub.mjs'
 import { createWorkbench } from '../src/workbench/index.mjs'
 import { createEngineRuntime } from '../src/engines/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
@@ -31,6 +32,58 @@ function controlledDriver(id, handler) {
     abortTurn() {}
   }
 }
+
+test('后台对话与传话的助手回复逐条累计未读，重开保留，回执不计入', async t => {
+  const options = { ...makeSandbox(t), ports: { drivers: [controlledDriver('agy', async () => ({ text: '收到' }))] } }
+  const wb = createWorkbench(options)
+  t.after(() => wb.close())
+  wb.createBot({ id: 'sender', name: '发信人' })
+  await wb.postMessage('ci-bot', { content: '检查', stream: true })
+  assert.equal(wb.listMessages('ci-bot').at(-1).role, 'assistant')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+  const receipt = await wb.postMessage('sender', { content: '@bot:ci-bot', relayMessage: '再查一次' })
+  assert.equal(receipt.receipts[0].status, 'awakened')
+  assert.equal(wb.getBot('sender').unreadCount, 0)
+  assert.equal(wb.getBot('ci-bot').unreadCount, 2)
+  await wb.close()
+  const reopened = createWorkbench(options)
+  t.after(() => reopened.close())
+  assert.equal(reopened.getBot('ci-bot').unreadCount, 2)
+  reopened.deleteBot('ci-bot')
+  reopened.createBot({ id: 'ci-bot', name: '新分身' })
+  assert.equal(reopened.getBot('ci-bot').unreadCount, 0)
+})
+
+test('传话按回复完成时的查看者判断未读，最后一个订阅退出后才累计', async t => {
+  let reply
+  const wb = createWorkbench({
+    ...makeSandbox(t),
+    ports: { drivers: [controlledDriver('agy', () => reply.promise)] }
+  })
+  t.after(async () => {
+    reply?.resolve({ text: '结束' })
+    await wb.close()
+  })
+  function relay() {
+    reply = Promise.withResolvers()
+    return wb.sendToTarget({ targetType: 'bot', targetId: 'ci-bot', message: '检查', wait: true })
+  }
+
+  const first = relay()
+  const viewer = wb.subscribe('ci-bot', () => {})
+  assert.equal(viewer.snapshot.status, 'running')
+  const another = wb.subscribe('ci-bot', () => {})
+  viewer.unsubscribe()
+  reply.resolve({ text: '仍有人查看' })
+  assert.equal((await first).status, 'awakened')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 0)
+
+  const second = relay()
+  another.unsubscribe()
+  reply.resolve({ text: '已全部切走' })
+  assert.equal((await second).status, 'awakened')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+})
 
 test('同进程并发运行两个 Workbench 实例，驱动注册、活跃回合与中止完全隔离', async t => {
   const boxA = makeSandbox(t, 'agy-wb-a-')
@@ -292,11 +345,11 @@ test('subscribe 同步返回准确重连快照（脱敏增量 + 活动文案 + �
   assert.equal(wb.subscribe('ci-bot', () => {}).snapshot.lastError, undefined)
 
   // markRead 通过订阅广播未读归零
-  const routineEvents = []
-  wb.subscribe('ci-bot', event => { if (event.type === 'routine') routineEvents.push(event) })
+  const states = []
+  wb.subscribe('ci-bot', event => { if (event.type === 'bot-state') states.push(event) })
   wb.markRead('ci-bot')
-  assert.equal(routineEvents.length, 1)
-  assert.equal(routineEvents[0].unreadCount, 0)
+  assert.equal(states.length, 1)
+  assert.equal(states[0].unreadCount, 0)
 })
 
 test('HostSessionPort 覆盖成功、未确认与离线入队全分支，WakePort 内存适配器与 sendToTarget(wait: true) 一致', async t => {
@@ -443,7 +496,7 @@ test('close() 严格按序排空并在关闭期间对新回合、新订阅与写
   assert.deepEqual(steps, ['precheck-aborted', 'turn-aborted', 'sub-closed'])
 })
 
-test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向互斥，不误提交前置哈希', async t => {
+test('聊天中巡检跳过且不提交前置哈希，巡检中聊天入队并在结束后执行', async t => {
   const box = makeSandbox(t)
   const chatStarted = Promise.withResolvers()
   const chatRelease = Promise.withResolvers()
@@ -499,10 +552,15 @@ test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向�
   chatRelease.resolve()
   await chatDone.promise
 
-  // 2) 聊天释放后，同一标准输出 v1 因未提交基准哈希仍能触发巡检；巡检中聊天/传话均受阻
+  // 2) 聊天释放后，同一标准输出仍能触发巡检。用户消息排队，跨分身投递仍返回忙碌。
   const routinePending = wb.runScheduleNow('ci-bot', 'daily')
   await routineStarted.promise
-  assert.throws(() => wb.postMessage('ci-bot', { content: '插队', stream: true }), { status: 409 })
+  const queued = await wb.postMessage('ci-bot', { content: '排队', stream: true })
+  assert.equal(queued.status, 'queued')
+  const reply = Promise.withResolvers()
+  wb.subscribe('ci-bot', event => {
+    if (event.type === 'message' && event.message.content === '正常完成') reply.resolve()
+  })
   const relayBusy = await wb.sendToTarget({ targetType: 'bot', targetId: 'ci-bot', message: '插队传话' })
   assert.equal(relayBusy.status, 'busy')
 
@@ -510,7 +568,9 @@ test('共享 EngineRuntime 下定时巡检 skipped_busy 与聊天/传话双向�
   const finished = await routinePending
   assert.equal(finished.status, 'success')
   assert.equal(wb.getBot('ci-bot').unreadCount, 1)
-  assert.equal(calls, 2)
+  await reply.promise
+  assert.equal(calls, 3)
+  assert.deepEqual(wb.listQueue('ci-bot'), [])
 })
 
 test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，删分身关闭 SSE，事件广播跨分身隔离', async t => {
@@ -525,7 +585,7 @@ test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，�
   t.after(() => wb.close())
   wb.createBot({ id: 'review', name: '核验助手' })
 
-  // EventHub：跨分身 notifyRoutine 仅给目标分身附带 run，且单订阅方抛错不影响其余订阅者
+  // EventHub：跨分身巡检通知 仅给目标分身附带 run，且单订阅方抛错不影响其余订阅者
   const ciEvents = []
   const reviewEvents = []
   const receipts = []
@@ -534,11 +594,12 @@ test('外部注入 Workbench 到 createPanelServer 保持独立生命周期，�
     if (event.type === 'routine') ciEvents.push(event)
     if (event.type === 'receipt') receipts.push(event)
   })
-  wb.subscribe('review', event => { if (event.type === 'routine') reviewEvents.push(event) })
+  wb.subscribe('review', event => reviewEvents.push(event))
   wb.schedules('ci-bot', [{ id: 'daily', name: '日检', enabled: true, cron: '* * * * *', timezone: 'UTC', prompt: '检' }])
   await wb.runScheduleNow('ci-bot', 'daily')
   assert.ok(ciEvents.some(e => e.botId === 'ci-bot' && e.run?.scheduleId === 'daily'))
-  assert.ok(reviewEvents.some(e => e.botId === 'ci-bot' && e.unreadCount === 1 && e.run === undefined))
+  assert.ok(reviewEvents.some(e => e.type === 'bot-state' && e.botId === 'ci-bot' && e.unreadCount === 1))
+  assert.ok(reviewEvents.every(e => e.type !== 'routine' && !e.run))
   assert.ok(warn.mock.callCount() >= 1)
 
   // postMessage 纯传话通过订阅发出 receipt 事件
@@ -644,4 +705,122 @@ test('多并发活跃回合、在途 HostSessionPort 投递与端口契约 fail-
   assert.deepEqual([...started].sort(), ['bot-b', 'ci-bot'])
   assert.deepEqual([...aborted].sort(), ['bot-b', 'ci-bot'])
   assert.equal(bypassed, false)
+})
+
+test('事件中心拒绝未知事件与空分身标识，配置损坏不阻断结束通知', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const bot = { id: 'test', unreadCount: 0 }
+  const store = {
+    getBot: () => bot, listBots: () => [bot], messages: () => [], queue: { list: () => [] }
+  }
+  const hub = createEventHub({ store, engine: { currentTurn() {} }, tidyStatus: () => ({}) })
+  const received = []
+  hub.subscribe(bot.id, event => received.push(event))
+  for (const event of [{ type: 'unknown', botId: bot.id }, { type: 'done' }, { type: 'done', botId: ' ' }]) {
+    assert.throws(() => hub.emit(event), { status: 400 })
+  }
+  store.getBot = () => { throw new SyntaxError('分身配置损坏') }
+  hub.emit({ type: 'done', botId: bot.id })
+  assert.deepEqual(received, [{ type: 'done', botId: bot.id }])
+  assert.equal(warn.mock.callCount(), 1)
+})
+
+test('工作台订阅可原子切焦点，空焦点只收摘要，删除分身只关闭单分身订阅', { timeout: 5000 }, async t => {
+  const wb = createWorkbench({
+    ...makeSandbox(t),
+    ports: { drivers: [controlledDriver('agy', async () => {
+      await new Promise(resolve => setImmediate(resolve))
+      return { text: '收到' }
+    })] }
+  })
+  t.after(() => wb.close())
+  wb.createBot({ id: 'review', name: '核验' })
+  const events = []
+  const onClose = t.mock.fn()
+  let completed
+  const view = wb.subscribeWorkbench(event => {
+    events.push(event)
+    if (event.type === 'done' || (event.type === 'bot-state' && event.status === 'idle')) completed?.resolve()
+  }, { botId: 'ci-bot', onClose })
+  async function reply(content) {
+    completed = Promise.withResolvers()
+    await wb.postMessage('ci-bot', { content, stream: true })
+    await completed.promise
+    assert.equal(wb.listMessages('ci-bot').at(-1).role, 'assistant')
+  }
+  assert.ok(Object.isFrozen(view))
+  assert.equal(view.snapshot.botId, 'ci-bot')
+  assert.throws(() => view.focus('missing'), { status: 404 })
+  await reply('仍在查看')
+  assert.ok(events.some(e => e.type === 'message' && e.message.content === '收到'))
+  assert.equal(wb.getBot('ci-bot').unreadCount, 0)
+
+  for (const empty of ['', null, undefined]) {
+    view.focus(empty)
+    events.length = 0
+    await reply('后台对话')
+    assert.deepEqual(events.map(e => e.type), ['bot-state', 'bot-state'])
+    assert.equal(events.at(-1).unreadCount, 1)
+    const snapshot = view.focus('ci-bot')
+    assert.deepEqual(snapshot.messages, wb.listMessages('ci-bot'))
+    wb.markRead('ci-bot')
+  }
+
+  const legacyClose = t.mock.fn()
+  wb.subscribe('ci-bot', () => {}, { onClose: legacyClose })
+  wb.deleteBot('ci-bot')
+  assert.equal(legacyClose.mock.callCount(), 1)
+  assert.equal(onClose.mock.callCount(), 0)
+  wb.createBot({ id: 'ci-bot', name: '重建' })
+  await reply('重新开始')
+  assert.equal(wb.getBot('ci-bot').unreadCount, 1)
+  assert.equal(view.focus('review').botId, 'review')
+  const closing = wb.close()
+  assert.throws(() => view.focus('review'), { status: 503 })
+  assert.throws(() => wb.subscribeWorkbench(() => {}), { status: 503 })
+  await closing
+  assert.equal(onClose.mock.callCount(), 1)
+})
+
+test('事件中心按当前焦点统计查看者，巡检、队列与整理详情只发给当前分身', () => {
+  const bot = { id: 'review', unreadCount: 1 }
+  const hub = createEventHub({
+    store: { getBot: () => bot, listBots: () => [bot], messages: () => [], queue: { list: () => [] } },
+    engine: { currentTurn() {} }, tidyStatus: () => ({})
+  })
+  const events = []
+  const view = hub.subscribeWorkbench(event => events.push(event))
+  assert.ok(Object.isFrozen(view))
+  assert.throws(() => hub.subscribeWorkbench(() => {}, { onClose: null }), { status: 400 })
+  assert.throws(() => hub.subscribe(bot.id, () => {}, { onClose: true }), { status: 400 })
+  assert.throws(() => hub.subscribe(null, () => {}), { status: 400 })
+  const run = { scheduleId: 'daily' }
+  function publish() {
+    events.length = 0
+    hub.notifyState(bot, { run })
+    for (const type of ['queue', 'tidy-up']) hub.emit({ type, botId: bot.id })
+  }
+  publish()
+  assert.deepEqual(events, [{ type: 'bot-state', botId: bot.id, unreadCount: 1, status: 'idle' }])
+  const summary = { type: 'bot-state', botId: bot.id, status: 'running', unreadCount: 2 }
+  hub.emit(summary)
+  assert.deepEqual(events.at(-1), summary)
+  assert.equal(hub.hasViewers(bot.id), false)
+  view.focus(bot.id)
+  for (const id of [false, 0, {}, []]) assert.throws(() => view.focus(id), { status: 400 })
+  assert.equal(hub.hasViewers(bot.id), true)
+  publish()
+  assert.deepEqual(events.map(e => e.type), ['routine', 'queue', 'tidy-up'])
+  assert.equal(events[0].run, run)
+  const other = hub.subscribe(bot.id, () => {})
+  assert.ok(Object.isFrozen(other))
+  view.focus(null)
+  assert.equal(hub.hasViewers(bot.id), true)
+  other.unsubscribe()
+  assert.equal(hub.hasViewers(bot.id), false)
+  view.focus(bot.id)
+  view.unsubscribe()
+  assert.equal(hub.hasViewers(bot.id), false)
+  publish()
+  assert.deepEqual(events, [])
 })

@@ -1,4 +1,5 @@
-import { cliDriver } from './cli.mjs'
+import { cliDriver, createProcessRegistry } from './cli.mjs'
+import { createCodexSession } from './codex-session.mjs'
 
 const sandboxes = {
   'read-only': 'read-only', 'workspace-write': 'workspace-write', 'full-access': 'danger-full-access'
@@ -11,7 +12,6 @@ const codexSpec = {
   presets: ['gpt-5.4', 'gpt-5.3-codex'],
   modelIds: raw => JSON.parse(raw).models.filter(m => m.visibility !== 'hide').map(m => m.slug),
   command({ model, effort, permissionMode, engineSessionId, input, cwd }) {
-    if (typeof permissionMode !== 'string' || !Object.hasOwn(sandboxes, permissionMode)) throw new Error('权限档位无效')
     // resume 子命令不接受 -C 和 --sandbox，必须交给父命令 exec 解析。
     const args = ['exec', '-C', cwd, '--sandbox', sandboxes[permissionMode], '--skip-git-repo-check']
     if (engineSessionId) args.push('resume')
@@ -62,5 +62,25 @@ const codexSpec = {
 }
 
 export function createCodexDriver() {
-  return cliDriver(codexSpec)
+  const processes = createProcessRegistry()
+  const cli = cliDriver(codexSpec, processes)
+  const sessions = new Map()
+  return {
+    ...cli,
+    async runTurn(ctx) {
+      if (typeof ctx.permissionMode !== 'string' || !Object.hasOwn(sandboxes, ctx.permissionMode)) {
+        throw new Error('权限档位无效')
+      }
+      const session = createCodexSession(processes, codexSpec, ctx, sandboxes[ctx.permissionMode])
+      sessions.set(ctx.runId, session)
+      try {
+        return await session.run()
+      } finally {
+        sessions.delete(ctx.runId)
+      }
+    },
+    steerTurn(runId, request) {
+      return sessions.get(runId)?.steer(request) ?? false
+    }
+  }
 }

@@ -27,7 +27,6 @@ export function listRuns(db, botId, scheduleId, limit = 20) {
 export function recordRun(store, run, { notify, hash, scheduleName }) {
   const { id, botId, scheduleId, status, summary, startedAt, timestamp, webhookStatus } = run
   const { db } = store
-  let updated
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare(`
@@ -39,12 +38,11 @@ export function recordRun(store, run, { notify, hash, scheduleName }) {
       const bot = store.getBot(botId)
       const content = redactSecrets([bot.name, scheduleName, summary].join(' · ')).slice(0, 512)
       db.prepare('INSERT INTO inbox(id,bot_id,content) VALUES(?,?,?)').run(randomUUID(), botId, content)
-      updated = { ...bot, unreadCount: bot.unreadCount + 1, updatedAt: timestamp }
+      store.incrementUnread(bot)
     }
     db.exec('COMMIT')
   } catch (error) {
     safeRollback(db)
     throw error
   }
-  if (updated) store.writeBot(updated)
 }

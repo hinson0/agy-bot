@@ -1,7 +1,7 @@
 {
   "name": "agy-bot",
   "displayName": "Agy Bot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Antigravity 原生常驻多引擎分身工作台，集中管理对话、人设、私有记忆、专属技能与定时巡检。",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/hinson0/agy-bot",

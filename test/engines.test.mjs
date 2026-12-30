@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store/index.mjs'
 import { cliDriver, createEngineRuntime } from '../src/engines/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
+import { createWorkbench } from '../src/workbench/index.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 
 // 桩只记录隔离目录内的合成输入与参数，绝不转发到真实引擎。
@@ -255,6 +256,42 @@ async function streamReader(response) {
   }
 }
 
+test('SSE 只广播其他分身的运行态与计数，重连补齐，标为已读后同步清零', { timeout: 10000 }, async t => {
+  const { env, store } = fixture(t)
+  store.createBot({ id: 'other', name: '另一个分身' })
+  const server = createPanelServer(env)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/'
+  const options = { headers: { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN }, signal: AbortSignal.timeout(8000) }
+  const stream = async id => streamReader(await fetch(base + id + '/stream', options))
+  async function post(path, body) {
+    const response = await fetch(base + 'ci-bot/' + path, { ...options, method: 'POST', body: JSON.stringify(body) })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const other = await stream('other')
+  const state = (status, unreadCount) => ({ botId: 'ci-bot', status, unreadCount })
+  const initial = await other('status')
+  assert.deepEqual(initial.botStates.find(row => row.botId === 'ci-bot'), state('idle', 0))
+  await post('messages', { content: '检查', stream: true })
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('running', 0) })
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('idle', 1) })
+  const current = await stream('ci-bot')
+  const snapshot = await current('status')
+  assert.deepEqual(snapshot.botStates.find(row => row.botId === 'ci-bot'), state('idle', 1))
+  assert.equal(snapshot.messages.at(-1).content, '你好')
+  assert.equal((await post('mark-read')).bot.unreadCount, 0)
+  for (const next of [other, current]) {
+    assert.deepEqual(await next('bot-state'), { type: 'bot-state', ...state('idle', 0) })
+  }
+  await post('messages', { content: '再查', stream: true })
+  assert.equal((await other('bot-state')).status, 'running')
+  assert.deepEqual(await other('bot-state'), { type: 'bot-state', ...state('idle', 0) })
+  assert.equal(store.getBot('ci-bot').unreadCount, 0)
+})
+
 test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾', { timeout: 12000 }, async t => {
   const { env, store, bot } = fixture(t)
   const server = createPanelServer(env)
@@ -290,11 +327,38 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     assert.match(firstActivity.activity, /调用工具/)
     assert.ok(!firstActivity.activity.includes('内部输出'))
     assert.equal((await next('delta')).delta, '你')
-    assert.equal((await send('不应重复')).status, 409)
+    const queued = await (await send('待修改')).json()
+    assert.equal(queued.status, 'queued')
+    assert.deepEqual((await next('queue')).queue, [queued.item])
+    const itemUrl = base + '/queue/' + queued.item.id
+    const modify = (method, auth, data) => fetch(itemUrl, {
+      method, headers: auth, body: JSON.stringify(data), signal
+    })
+    assert.equal((await fetch(base + '/queue')).status, 401)
+    assert.equal((await modify('PATCH', {}, { content: '替换' })).status, 401)
+    assert.equal((await modify('DELETE', { Cookie })).status, 401)
+    assert.equal((await modify('PATCH', { ...headers, Origin: 'https://example.org' }, {})).status, 403)
+    const edited = await (await modify('PATCH', { Cookie, 'X-Agy-Bot-Csrf': csrf }, {
+      content: '改后', updatedAt: queued.item.updatedAt, mentions: [{ type: 'session', id: 'session-1', mode: 'read' }]
+    })).json()
+    assert.equal((await modify('PATCH', headers, { content: '过期', updatedAt: queued.item.updatedAt })).status, 409)
+    assert.equal(edited.item.id, queued.item.id)
+    assert.equal(edited.item.seq, queued.item.seq)
+    assert.equal(edited.item.createdAt, queued.item.createdAt)
+    assert.ok(edited.item.updatedAt > queued.item.updatedAt)
+    assert.equal(edited.item.content, '改后')
+    assert.equal(edited.item.mentions[0].targetId, 'session-1')
+    assert.deepEqual((await next('queue')).queue, [edited.item])
+    assert.deepEqual((await (await fetch(base + '/queue', { headers })).json()).queue, [edited.item])
     assert.equal((await fetch(base, { method: 'DELETE', headers })).status, 409)
     assert.equal(store.messages(bot.id).length, 1)
     const second = await streamReader(await fetch(base + '/stream', { headers, signal }))
     const snapshot = await second('status')
+    assert.deepEqual(snapshot.queue, [edited.item])
+    assert.equal((await modify('DELETE', headers)).status, 200)
+    assert.deepEqual((await next('queue')).queue, [])
+    assert.deepEqual((await second('queue')).queue, [])
+    assert.equal((await modify('PATCH', headers, { content: '过期' })).status, 404)
     assert.equal(snapshot.runId, first.runId)
     assert.equal(snapshot.partial, '你')
     assert.equal(snapshot.activity, '正在生成回复…')
@@ -361,7 +425,9 @@ test('两个独立 EngineRuntime 实例的同名分身互不干扰，按分身�
 
 test('模型目录失败保留可用状态，驱动拒绝原型属性，异常诊断只保留脱敏尾部', async t => {
   const { env, bot, store, runtime } = fixture(t)
+  const warnings = t.mock.method(console, 'warn', () => {})
   const catalog = await runtime.probeEngines({ ...env, NO_MODELS: '1' })
+  assert.ok(warnings.mock.calls.some(call => call.arguments.includes('codex') && /模型目录/.test(call.arguments[0])))
   const item = catalog.find(driver => driver.id === 'codex')
   assert.equal(item.available, true)
   assert.match(item.diagnostic, /模型目录/)
@@ -528,4 +594,349 @@ send({ event: 'result', result: { status: 'SUCCESS', response: '最终正文' } 
     store.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('CLI 加塞等待旧进程退出，归档片段并用本轮会话续接指定项，剩余项按序执行', { timeout: 12000 }, async t => {
+  const { env, store, record } = fixture(t)
+  const server = createPanelServer(env)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/ci-bot'
+  const signal = AbortSignal.timeout(10000)
+  const headers = { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN }
+  const post = (path, body, auth = headers) => fetch(base + path, {
+    method: 'POST', headers: auth, body: JSON.stringify(body), signal
+  })
+  const send = async content => (await post('/messages', { content, stream: true })).json()
+  const next = await streamReader(await fetch(base + '/stream', { headers, signal }))
+  await next('status')
+  const active = await send('等待')
+  await next('status')
+  await next('activity')
+  await next('delta')
+  const old = record('agy').pid
+  const a = await send('一')
+  const b = await send('二')
+  const c = await send('三')
+  for (const n of [1, 2, 3]) assert.equal((await next('queue')).queue.length, n)
+  assert.doesNotThrow(() => process.kill(old, 0))
+  const path = '/queue/' + b.item.id + '/steer'
+  assert.equal((await post(path, {}, {})).status, 401)
+  const page = await fetch(base.split('/api/')[0])
+  const Cookie = page.headers.get('set-cookie').split(';')[0]
+  assert.equal((await post(path, {}, { Cookie })).status, 401)
+  const response = await post(path, {})
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  assert.notEqual(result.runId, active.runId)
+  assert.deepEqual(result.queue, [a.item, c.item])
+  assert.throws(() => process.kill(old, 0), { code: 'ESRCH' })
+  const partial = (await next('message')).message
+  assert.equal(partial.content, '你')
+  assert.equal(partial.interrupted, true)
+  assert.equal(store.messages('ci-bot')[1].interrupted, true)
+  assert.equal((await next('done')).status, 'aborted')
+  for (const content of ['二', '一', '三']) {
+    await next('queue')
+    assert.equal((await next('status')).userMessage.content, content)
+    await next('activity')
+    const { args } = record('agy')
+    assert.equal(args[args.indexOf('--conversation') + 1], 'agy-session')
+    await next('delta')
+    await next('delta')
+    await next('message')
+    assert.equal((await next('done')).status, 'completed')
+  }
+  assert.deepEqual(store.messages('ci-bot').filter(m => m.role === 'user').map(m => m.content), ['等待', '二', '一', '三'])
+  assert.equal(store.getBot('ci-bot').unreadCount, 0)
+})
+
+test('Codex stdio 保持同一线程与回合加塞，沿用权限和思考档位，完成后回收进程', { timeout: 9000 }, async t => {
+  const { env, store, dir } = fixture(t)
+  const path = join(dir, 'codex.mjs')
+  writeFileSync(path, `#!/usr/bin/env node
+import { createInterface } from 'node:readline'
+import { writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+const args = process.argv.slice(2)
+if (args.includes('--help')) { console.log('app-server --listen stdio://'); process.exit() }
+assert.equal(args[0], 'app-server')
+assert.ok(!process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN)
+const send = obj => console.log(JSON.stringify(obj))
+const threadId = 'thread-1', turnId = 'turn-1'
+const progress = delta => send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'reply', delta } })
+const complete = () => send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+let resume = false
+for await (const line of createInterface({input:process.stdin})) {
+  const {id, method, params} = JSON.parse(line)
+  const reply = result => send({id, result})
+  switch(method) {
+    case 'initialize': reply({}); break
+    case 'initialized': break
+    case 'thread/resume':
+    case 'thread/start':
+      assert.equal(params.sandbox, 'read-only')
+      assert.equal(params.approvalPolicy, 'never')
+      assert.equal(params.model, 'model-a')
+      resume = method === 'thread/resume'
+      if (resume) assert.equal(params.threadId, threadId)
+      reply({thread:{id:threadId}}); break
+    case 'turn/start':
+      assert.equal(params.threadId, threadId)
+      assert.equal(params.effort, 'high')
+      assert.ok(params.input[0].text.includes('用户消息'))
+      writeFileSync('pid', String(process.pid))
+      reply({turn:{id:turnId}})
+      send({ method:'item/started', params:{ threadId,turnId,item:{type:'commandExecution',command:'npm test'} } })
+      progress(resume ? '续聊' : '开始')
+      if (resume) complete()
+      break
+    case 'turn/steer':
+      assert.equal(params.expectedTurnId, turnId)
+      assert.equal(params.threadId, threadId)
+      assert.match(params.input[0].text, /优先/)
+      // 强制确认与首段输出共用一次写入，覆盖同一批次解析时的事件顺序。
+      process.stdout.write([
+        {id, result:{turnId}},
+        {method:'item/agentMessage/delta', params:{threadId,turnId,itemId:'reply',delta:'收到'}}
+      ].map(value => JSON.stringify(value)).join('\\n') + '\\n')
+      complete()
+      break
+    default: process.exit(1)
+  }
+}
+`, { mode: 0o700 })
+  store.updateBot('ci-bot', { engine: 'codex' })
+  const server = createPanelServer(env)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/ci-bot'
+  const options = { signal: AbortSignal.timeout(7000), headers: { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN } }
+  const next = await streamReader(await fetch(base + '/stream', options))
+  const post = async (path, content) => (await fetch(base + path, {
+    ...options, method: 'POST', body: JSON.stringify({ content, stream: true })
+  })).json()
+  await next('status')
+  const active = await post('/messages', '开始')
+  await next('status')
+  assert.match((await next('activity')).activity, /npm test/)
+  assert.equal((await next('delta')).delta, '开始')
+  const pid = Number(readFileSync(join(dir, 'pid')))
+  const { item } = await post('/messages', '优先')
+  await next('queue')
+  assert.equal((await post('/queue/' + item.id + '/steer')).runId, active.runId)
+  await next('queue')
+  assert.equal((await next('receipt')).message.content, '优先')
+  assert.equal((await next('delta')).delta, '收到')
+  assert.equal((await next('message')).message.content, '开始收到')
+  await next('done')
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  await post('/messages', '再来')
+  await next('status')
+  await next('activity')
+  assert.equal((await next('delta')).delta, '续聊')
+  await next('message')
+  await next('done')
+  assert.deepEqual(store.messages('ci-bot').map(m => m.content), ['开始', '优先', '开始收到', '再来', '续聊'])
+})
+
+test('Sidecar 正在运行时关停，重启后只恢复待发项，后台逐条计未读', { timeout: 12000 }, async t => {
+  const { env, store } = fixture(t)
+  const signal = AbortSignal.timeout(10000)
+  const headers = { 'X-Sidecar-Token': env.ANTIGRAVITY_SIDECAR_UI_TOKEN }
+  let server
+  async function open() {
+    server = createPanelServer(env)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    return 'http://127.0.0.1:' + server.address().port + '/api/bots/ci-bot'
+  }
+  const close = () => new Promise(resolve => server.close(resolve))
+  t.after(() => server.listening && close())
+  const base = await open()
+  const post = async content => (await fetch(base + '/messages', {
+    method: 'POST', headers, signal, body: JSON.stringify({ content, stream: true })
+  })).json()
+  const next = await streamReader(await fetch(base + '/stream', { signal, headers }))
+  await next('status')
+  await post('等待')
+  await next('status')
+  await next('activity')
+  await next('delta')
+  await post('一')
+  await post('二')
+  await next('queue')
+  assert.equal((await next('queue')).queue.length, 2)
+  await close()
+  assert.equal(store.messages('ci-bot').length, 1)
+  const restarted = await open()
+  for (let n = 0; n < 100 && store.getBot('ci-bot').unreadCount < 2; n++) {
+    await new Promise(resolve => setTimeout(resolve, 40))
+  }
+  assert.deepEqual((await (await fetch(restarted + '/queue', { headers, signal })).json()).queue, [])
+  assert.deepEqual(store.messages('ci-bot').map(m => m.content), ['等待', '一', '你好', '二', '你好'])
+  assert.equal(store.getBot('ci-bot').unreadCount, 2)
+})
+
+test('Codex 握手失败时收束进程，用户消息仅交给兼容命令一次', async t => {
+  const { store, bot, runtime, env, dir } = fixture(t)
+  writeFileSync(join(dir, 'codex.mjs'), `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const args = process.argv.slice(2)
+if (args.includes('--help')) console.log('--listen stdio://')
+else if (args[0] === 'app-server') {
+  writeFileSync('failed-pid', String(process.pid))
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id } = JSON.parse(line)
+    console.log(JSON.stringify({ id, error: { code: -32601, message: '不支持' } }))
+  }
+} else {
+  if (!readFileSync(0, 'utf8').includes('兼容测试')) process.exit(1)
+  writeFileSync('executed', '1', { flag: 'wx' })
+  console.log(JSON.stringify({ type: 'agent_message', text: '兼容执行完成' }))
+}
+`, { mode: 0o700 })
+  const result = await runtime.runTurn({ store, bot: { ...bot, engine: 'codex' }, env, prompt: '兼容测试' })
+  assert.equal(result.text, '兼容执行完成')
+  const pid = Number(readFileSync(join(dir, 'failed-pid')))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.deepEqual(store.messages(bot.id).map(m => m.content), ['兼容测试', '兼容执行完成'])
+})
+
+function rpcDriver(t, mode) {
+  const { runtime, env, dir } = fixture(t)
+  const driver = runtime.getDriver('codex')
+  const ready = Promise.withResolvers()
+  const completed = t.mock.fn()
+  const runId = randomUUID()
+  const marker = randomUUID()
+  writeFileSync(join(dir, 'codex.mjs'), `#!/usr/bin/env node
+import { createInterface } from 'node:readline'
+import { writeFileSync } from 'node:fs'
+const mode = ${JSON.stringify(mode)}
+const error = { code: -32000, message: '权限不足 token=' + ${JSON.stringify(marker)} }
+const args = process.argv.slice(2)
+if (args.includes('--help')) { console.log('--listen stdio://'); process.exit() }
+if (args[0] !== 'app-server') { writeFileSync('unexpected-exec', '1'); process.exit(2) }
+const send = value => console.log(JSON.stringify(value))
+const threadId = 'thread', turnId = 'turn'
+function finish(status = 'completed') {
+  send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status, error: status === 'failed' ? error : null } } })
+}
+for await (const line of createInterface({input:process.stdin})) {
+  const msg = JSON.parse(line)
+  const {id, method} = msg
+  if (method === 'initialize') {
+    if (mode === 'timeout') continue
+    if (mode === 'invalid') { console.log('null'); continue }
+    send({ id, result: {} })
+  }
+  if (method === 'thread/start') send({id, result:{thread:{id:threadId}}})
+  if (method === 'turn/start') {
+    if (mode === 'crash') process.exit(3)
+    if (mode === 'rpc') { send({ id, error }); continue }
+    send({id,result:{turn:{id:turnId}}})
+    if (mode === 'failed') { finish('failed'); continue }
+    send({id:'server-request',method:'approval',params:{}})
+  }
+  if (id === 'server-request') {
+    if (msg.error?.code !== -32601) process.exit(4)
+    send({method:'item/agentMessage/delta',params:{threadId,turnId,itemId:'r',delta:'已拒绝请求'}})
+  }
+  if (method === 'turn/steer') {
+    if (mode === 'exit') process.exit(5)
+    if (mode === 'cancel' && msg.params.input[0].text === '取消') continue
+    if (mode === 'reject') send({id,error})
+    else send({id,result:{turnId}})
+    finish()
+  }
+}
+`, { mode: 0o700 })
+  const run = driver.runTurn({ runId, env, cwd: dir, signal: AbortSignal.timeout(20000), permissionMode: 'read-only',
+    input: '测试', onDelta: ready.resolve, onTurnComplete: completed })
+  return { run, ready: ready.promise, completed, marker, dir,
+    steer: (content, signal) => driver.steerTurn(runId, { content, signal }) }
+}
+
+test('Codex 拒绝服务端请求，加塞 RPC 错误脱敏告警，不传 signal 也返回明确布尔值', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { run, ready, completed, marker, steer } = rpcDriver(t, 'reject')
+  assert.equal(await ready, '已拒绝请求')
+  assert.equal(await steer('加塞'), false)
+  assert.equal((await run).text, '已拒绝请求')
+  assert.equal(completed.mock.callCount(), 1)
+  const logs = JSON.stringify(warn.mock.calls.map(c => c.arguments))
+  assert.match(logs, /turn\/steer/)
+  assert.match(logs, /-32000/)
+  assert.ok(!logs.includes(marker))
+})
+
+test('Codex 握手协议错误以及提交后的异常均不重发，保留脱敏 RPC 与回合错误', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  for (const mode of ['invalid', 'crash', 'rpc', 'failed']) {
+    const { run, completed, marker, dir } = rpcDriver(t, mode)
+    await assert.rejects(run, error => {
+      if (mode === 'rpc' || mode === 'failed') {
+        assert.match(error.message, /权限不足/)
+        assert.equal(error.code, -32000)
+        assert.ok(!error.message.includes(marker))
+      }
+      return true
+    })
+    assert.throws(() => readFileSync(join(dir, 'unexpected-exec')), { code: 'ENOENT' })
+    assert.equal(completed.mock.callCount(), 0)
+    assert.ok(!JSON.stringify(warn.mock.calls.map(c => c.arguments)).includes(marker))
+  }
+  assert.ok(warn.mock.callCount())
+})
+
+test('Codex 加塞挂起时进程退出或请求中止均返回 false，未退出的会话可再次加塞', { timeout: 5000 }, async t => {
+  t.mock.method(console, 'warn', () => {})
+  const ended = rpcDriver(t, 'exit')
+  await ended.ready
+  await Promise.all([assert.rejects(ended.run), ended.steer('加塞', AbortSignal.timeout(2000)).then(ok => assert.equal(ok, false))])
+  assert.equal(await ended.steer('结束后'), false)
+  const active = rpcDriver(t, 'cancel')
+  await active.ready
+  const controller = new AbortController()
+  const pending = active.steer('取消', controller.signal)
+  await new Promise(resolve => setImmediate(resolve))
+  controller.abort()
+  assert.equal(await pending, false)
+  assert.equal(await active.steer('继续'), true)
+  await active.run
+})
+
+test('Codex 握手 15 秒超时明确失败并回收进程，不改用兼容命令', { timeout: 23000 }, async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { run, dir, completed } = rpcDriver(t, 'timeout')
+  await assert.rejects(run, /握手超时/)
+  assert.equal(completed.mock.callCount(), 0)
+  assert.ok(warn.mock.callCount())
+  assert.throws(() => readFileSync(join(dir, 'unexpected-exec')), { code: 'ENOENT' })
+})
+
+test('关闭工作台会回收正在整理的 CLI 桩进程及临时目录', { timeout: 7500 }, async t => {
+  const { env, dir, bot, record } = fixture(t)
+  const wb = createWorkbench({ env })
+  t.after(() => wb.close())
+  const warn = t.mock.method(console, 'warn', () => {})
+  await wb.postMessage(bot.id, { content: '等待关闭' })
+  const pending = wb.runTidyUp(bot.id)
+  const interrupted = assert.rejects(pending, { name: 'AbortError' })
+  for (let i = 0; i < 100 && !existsSync(join(dir, 'agy.mjs.json')); i++) {
+    await new Promise(resolve => setTimeout(resolve, 30))
+  }
+  const { internal, cwd, pid, args } = record('agy')
+  assert.equal(internal, '1')
+  assert.ok(args.includes('--sandbox'))
+  assert.notEqual(cwd, dir)
+  await wb.close()
+  await interrupted
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal(existsSync(cwd), false)
+  assert.ok(warn.mock.calls.some(call => call.arguments.includes(bot.id) && call.arguments.includes('agy')))
 })

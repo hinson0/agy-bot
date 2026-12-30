@@ -8,8 +8,8 @@ import { getDataDir, redactSecrets } from '../store/index.mjs'
 import { check, exists, read, save } from '../store/files.mjs'
 import { getSyncRoot } from '../host-sync/sync.mjs'
 import { createWorkbench } from '../workbench/index.mjs'
+import { api, botFileRoute, tidyRunRoute } from './api.mjs'
 import { MASCOTS_SCRIPT } from '../mascots.mjs'
-import { api } from './api.mjs'
 import { createSseAdapter } from './streams.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
@@ -58,7 +58,7 @@ function authorize(req, url, { hostToken, localToken, csrf, session, requireRead
     headers['sec-fetch-site'] !== 'cross-site'
   const trustedHostFrame = requireReadAuth && validToken && isAllowedHostFrameOrigin(origin)
   check(sameOrigin || trustedHostFrame, '拒绝跨站访问', 403)
-  if (req.method === 'GET' && !requireReadAuth) return
+  if (req.method === 'GET' && !requireReadAuth && !botFileRoute.test(url.pathname) && !tidyRunRoute.test(url.pathname)) return
   const cookie = headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(cookieName + '='))
   const validSession = matches(cookie?.slice(cookieName.length + 1), session)
   const validCsrf = matches(headers['x-agy-bot-csrf'], csrf)
@@ -67,17 +67,18 @@ function authorize(req, url, { hostToken, localToken, csrf, session, requireRead
 
 export function createPanelServer(
   env = process.env,
-  { syncRoot = getSyncRoot(env), brainDirs, ports, schedulerOptions, allowLoopbackWebhook, workbench: injected } = {}
+  { syncRoot = getSyncRoot(env), brainDirs, ports, schedulerOptions, updaterOptions, allowLoopbackWebhook, workbench: injected } = {}
 ) {
   if (injected) {
-    check(ports === undefined && schedulerOptions === undefined, '注入外部 workbench 时不能同时传 ports 或 schedulerOptions')
+    check(ports === undefined && schedulerOptions === undefined && updaterOptions === undefined,
+      '注入外部 workbench 时不能同时传 ports、schedulerOptions 或 updaterOptions')
   }
   const dataDir = getDataDir(env)
   const runtimePath = join(dataDir, 'runtime.json')
   // 外部注入的 workbench 由调用方自管 start/close 生命周期；本服务只管理自己创建的实例与本服务 SSE 连接。
   const ownsWorkbench = !injected
   const workbench = injected ?? createWorkbench({
-    dataDir, env, syncRoot, brainDirs, allowLoopbackWebhook, ports, schedulerOptions
+    dataDir, env, syncRoot, brainDirs, allowLoopbackWebhook, ports, schedulerOptions, updaterOptions
   })
   const sse = createSseAdapter(workbench)
   const auth = {
@@ -94,6 +95,7 @@ export function createPanelServer(
   const assets = new Map([
     ['/mascots.js', ['text/javascript', MASCOTS_SCRIPT]],
     ['/app.js', ['text/javascript', readFileSync(new URL('app.js', panel))]],
+    ['/bot-files.js', ['text/javascript', readFileSync(new URL('bot-files.js', panel))]],
     ['/app.css', ['text/css', readFileSync(new URL('app.css', panel))]],
     ['/assets/logo.svg', ['image/svg+xml', readFileSync(new URL('../../assets/logo.svg', import.meta.url))]],
     ['/preload.js', ['text/javascript', sdk]]
@@ -129,12 +131,19 @@ export function createPanelServer(
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, url, auth, cookieName)
       const result = await api(req, url, { workbench, sse, res, version, csrfToken: auth.csrf })
-      if (!res.headersSent) send(200, 'application/json', result)
+      if (!res.headersSent && !res.destroyed && !res.writableEnded) send(200, 'application/json', result)
     } catch (error) {
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
       if (status >= 500) console.error('[Agy Bot] 服务端异常', req.method, redactSecrets(String(error.code ?? error.name)))
+      if (res.destroyed || res.writableEnded) return
       if (res.headersSent) return res.destroy()
-      send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
+      const message = error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常'
+      const details = error.status && error.details && typeof error.details === 'object' && !Array.isArray(error.details)
+        ? error.details
+        : null
+      const body = details ? { ...details, error: message } : { error: message }
+      if (error.status && error.code && body.code === undefined) body.code = error.code
+      send(status, 'application/json', body)
     }
   })
 

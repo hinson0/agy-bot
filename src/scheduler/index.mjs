@@ -11,7 +11,8 @@ export { parseCron }
 export function createScheduler({
   store, engine, env = process.env, routineIo = {},
   nowFn, runTurnFn, execFileFn, fetchFn,
-  onEvent = () => {}, onUpdate = () => {}
+  tidying = () => false, onIdleTick,
+  onEvent = () => {}, onUpdate = () => {}, onIdle = () => {}
 }) {
   const clock = routineIo.now ?? nowFn ?? Date.now
   const precheckExec = routineIo.execFile ?? execFileFn
@@ -73,7 +74,10 @@ export function createScheduler({
       const sending = postWebhook(plan.webhookUrl, run, bot.name, plan.name)
         .catch(error => console.warn('[Agy Bot] 无法更新 Webhook 记录', run.id, redactSecrets(String(error?.code ?? error?.name ?? 'Error'))))
       webhooks.set(sending, bot.id)
-      sending.finally(() => webhooks.delete(sending))
+      sending.finally(() => {
+        webhooks.delete(sending)
+        if (!busy(bot.id)) onIdle(bot.id)
+      })
     }
     return run
   }
@@ -106,15 +110,15 @@ export function createScheduler({
       ].filter(Boolean).join('\n\n')
       stage = '引擎执行'
       const reply = await runTurn({
-        store, bot, prompt, cwd, env, signal, onEvent, additionalContext: redactSecrets(skill)
+        store, bot, prompt, cwd, env, signal, onEvent, routine: true, additionalContext: redactSecrets(skill)
       })
       signal.throwIfAborted()
       result = typeof reply === 'string' ? reply : reply?.message?.content ?? reply?.text
       check(typeof result === 'string' && result.trim(), '巡检未返回结果')
       // 正常引擎已在主线程落盘；只返回文本的注入执行器沿用同一归档路径。
       if (!reply?.message?.id) {
-        store.addMessage(bot.id, prompt)
-        store.saveReply(bot.id, result, {})
+        store.addMessage(bot.id, prompt, { routine: true })
+        store.saveReply(bot.id, result, { routine: true })
       }
       hash = pre.hash
     } catch (error) {
@@ -128,6 +132,7 @@ export function createScheduler({
 
   function enqueue(botId, scheduleId, skipPrecheck, previous) {
     check(!signal.aborted, '调度器正在关闭', 503)
+    check(!tidying(botId), '记忆整理中，请稍后再试', 409)
     check(typeof skipPrecheck === 'boolean', '跳过检查须为布尔值')
     const bot = store.getBot(botId)
     const item = store.schedules(botId).find(plan => plan.id === scheduleId)
@@ -149,7 +154,10 @@ export function createScheduler({
       store.db.prepare('UPDATE meta SET value=? WHERE key=?')
         .run(String(started.getTime()), keyFor(botId, scheduleId, 'tick'))
       return execute(store.getBot(botId), plan, started.toISOString(), false)
-    }).finally(() => jobs.delete(key))
+    }).finally(() => {
+      jobs.delete(key)
+      if (!busy(botId)) onIdle(botId)
+    })
     jobs.set(key, job)
     return job
   }
@@ -163,6 +171,7 @@ export function createScheduler({
     const date = now()
     const tasks = store.botIds().map(async id => {
       try {
+        if (tidying(id)) return
         const bot = store.getBot(id)
         let previous
         for (const plan of store.schedules(bot.id)) {
@@ -176,7 +185,8 @@ export function createScheduler({
             console.warn('[Agy Bot] 无法调度巡检，请核对计划配置')
           }
         }
-        await previous
+        if (previous) await previous
+        else if (!busy(id) && !signal.aborted) await onIdleTick?.(bot, date)
       } catch (error) {
         console.warn('[Agy Bot] 分身巡检调度失败', redactSecrets(id), error.code ?? error.name)
       }
@@ -204,5 +214,5 @@ export function createScheduler({
       [...jobs.keys()].some(key => key.startsWith('routine:' + botId + ':job:'))
   }
 
-  return Object.freeze({ start, stop, tick, runNow, history, busy })
+  return Object.freeze({ start, stop, tick, runNow, history, busy, now })
 }

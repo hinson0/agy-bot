@@ -21,7 +21,7 @@ export function createAgentApiHostSessionPort({ execFileFn = execFile } = {}) {
         return {
           ok: false,
           status: 'queued_offline',
-          reason: '当前环境未注入 agentapi，无法直接唤醒普通会话，消息已留存待发队列'
+          reason: '当前环境未注入 agentapi，无法直接唤醒普通会话，消息已存入离线发件箱'
         }
       }
       // 宿主 SDK 注入语言服务器路径，需要 agentapi 子命令。独立 agentapi 则直接运行。
@@ -42,7 +42,7 @@ export function createAgentApiHostSessionPort({ execFileFn = execFile } = {}) {
         return {
           ok: false,
           status: 'queued_offline',
-          reason: '无法确认宿主投递结果，消息已留存待发队列，请核实后再重发'
+          reason: '无法确认宿主投递结果，消息已存入离线发件箱，请核实后再重发'
         }
       }
       let response = raw
@@ -65,7 +65,7 @@ export function createAgentApiHostSessionPort({ execFileFn = execFile } = {}) {
         return {
           ok: false,
           status: 'queued_offline',
-          reason: '宿主拒绝投递，消息已留存待发队列'
+          reason: '宿主拒绝投递，消息已存入离线发件箱'
         }
       }
       return { ok: true, status: 'awakened', reason: '已唤醒目标会话' }

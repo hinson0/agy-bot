@@ -6,13 +6,14 @@ export { listMentionTargets, readTargetContext } from './targets.mjs'
 export { sendToTarget, formatRelayPrompt } from './relay.mjs'
 export { createAgentApiHostSessionPort } from './host-session.mjs'
 
-function parseMentions(body, sourceBotId) {
+function parseMentions(body, sourceBotId, explicitOnly = false) {
   const targets = new Map()
   function add(type, id, mode, relayMessage) {
     validateTarget(type, id)
     check(mode === undefined || mode === 'read' || mode === 'relay', '引用模式无效')
     check(type !== 'bot' || id !== sourceBotId, '不能引用当前分身')
     const key = type + ':' + id
+    if (relayMessage !== undefined) string(relayMessage, true)
     if (!targets.has(key)) targets.set(key, { targetType: type, targetId: id, mode, relayMessage })
     check(targets.size <= 8, '一次最多引用 8 个目标')
   }
@@ -22,6 +23,7 @@ function parseMentions(body, sourceBotId) {
     check(item && typeof item === 'object', '引用目标无效')
     add(item.targetType ?? item.type, item.targetId ?? item.id, item.mode, item.relayMessage)
   }
+  const explicit = [...targets.values()]
   for (const match of string(body.content, true).matchAll(/(?<![\w@])@(bot|session):([\w-]+)(?![\w/\\-]|\.[\w-])/g)) {
     add(match[1], match[2])
   }
@@ -29,17 +31,28 @@ function parseMentions(body, sourceBotId) {
     check(targets.size === 1, '请明确指定一个传话目标')
     targets.values().next().value.relayMessage = string(body.relayMessage, true)
   }
-  return [...targets.values()]
+  return explicitOnly && body.relayMessage === undefined ? explicit : [...targets.values()]
+}
+
+// 只保存显式引用。正文内的 @ 在出队时重新解析，避免编辑后继续引用已删的目标。
+export function queuedMessage(body, botId) {
+  const { hopCount = 0 } = body
+  check(Number.isSafeInteger(hopCount) && hopCount >= 0, '传话跳数无效')
+  const content = redactSecrets(string(body.content, true))
+  const mentions = parseMentions({ ...body, content }, botId, true)
+  return { content, mentions, hopCount, stream: body.stream === true }
 }
 
 // 只有显式选择传话的目标才接收正文。引用内容、模型回复和嵌套 @ 都不会自动转发。
 export async function postMessage({
-  store, bot, env, brainDirs, body, startTurn, emit, relay
+  store, bot, env, brainDirs, body, startTurn, emit, relay, acceptMessage
 }) {
   const targets = parseMentions(body, bot.id)
   if (!targets.length) {
     if (body.stream === true) return startTurn(bot, body.content)
-    return { message: store.addMessage(bot.id, body.content) }
+    const message = acceptMessage?.() ?? store.addMessage(bot.id, body.content)
+    if (acceptMessage) emit({ type: 'receipt', botId: bot.id, message })
+    return { message }
   }
   const references = []
   const deliveries = []
@@ -50,8 +63,8 @@ export async function postMessage({
     else references.push(readTargetContext({ store, brainDirs, env, targetType, targetId }).context)
   }
   const turn = references.length
-    ? startTurn(bot, body.content, { additionalContext: references.join('\n\n') })
-    : { userMessage: store.addMessage(bot.id, body.content) }
+    ? await startTurn(bot, body.content, { additionalContext: references.join('\n\n') })
+    : { userMessage: acceptMessage?.() ?? store.addMessage(bot.id, body.content) }
   if (!turn.runId) emit({ type: 'receipt', botId: bot.id, message: turn.userMessage })
   const settled = await Promise.allSettled(deliveries.map(async delivery => {
     const blocked = hopLimit(body.hopCount)
