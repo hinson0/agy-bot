@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { getSyncRoot, syncHost } from '../src/host-sync/sync.mjs'
+import { companionLogoSvg } from '../src/host-sync/names.mjs'
+import { MASCOT_IDS, mascotSvgShapes } from '../src/mascots.mjs'
 import { createDefaultWakePort, sendBotSignal } from '../src/host-sync/signal.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 import { Store } from '../src/store/index.mjs'
@@ -45,7 +47,32 @@ function messages(response) {
   })
 }
 
-test('宿主同步随分身创建、改名、造型配色、人设变更和删除，手动修复需要鉴权', async t => {
+test('伴生插件的 100 款图标复用品牌渐变，旧配色不影响 SVG', () => {
+  const name = '测试 <甲> & 乙'
+  const brand = readFileSync(new URL('../assets/logo.svg', import.meta.url), 'utf8')
+  const base = brand.slice(brand.indexOf('<defs>'), brand.indexOf('  <path')).trim()
+  assert.match(base, /<linearGradient id="sky" x1="9" y1="3" x2="53" y2="62" gradientUnits="userSpaceOnUse">/)
+  assert.match(base, /#8077ff[\s\S]*#4538c8/)
+  assert.ok(base.includes('<rect x="1" y="1" width="62" height="62" rx="18" fill="url(#sky)"/>'))
+  assert.equal(companionLogoSvg(undefined), companionLogoSvg({ mascot: 'visor' }))
+  assert.match(companionLogoSvg(undefined), /<title>Agy Bot<\/title>/)
+  const hashedCi = companionLogoSvg({ id: 'ci-bot', name, mascot: '' })
+  assert.equal(hashedCi, companionLogoSvg({ id: 'ci-bot', name, mascot: 'unknown', color: '#22d3ee' }))
+  assert.equal(hashedCi, companionLogoSvg({ id: 'ci-bot', name }))
+  assert.notEqual(hashedCi, companionLogoSvg({ id: 'writer', name }))
+  for (const mascot of MASCOT_IDS) {
+    const svg = companionLogoSvg({ name, mascot })
+    assert.equal(svg, companionLogoSvg({ name, mascot, color: '#fb7185' }), mascot)
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 64 64" fill="none">/)
+    assert.match(svg, /<!-- agy-bot:companion -->/)
+    assert.match(svg, /<title>测试 &lt;甲&gt; &amp; 乙<\/title>/)
+    assert.ok(svg.includes(base), mascot)
+    assert.ok(svg.endsWith('  ' + mascotSvgShapes(mascot).join('\n  ') + '\n</svg>\n'), mascot)
+    assert.doesNotMatch(svg, /currentColor|<script|href=|style=|transform=/i)
+  }
+})
+
+test('宿主同步随分身创建、改名、图标、人设变更和删除，手动修复需要鉴权', async t => {
   const { root, plugin, env } = sandbox(t)
   assert.equal(getSyncRoot({}), join(homedir(), '.gemini', 'config', 'plugins', 'agy-bot'))
   assert.equal(getSyncRoot({ PLUGIN_ROOT: join(root, 'plugins', 'other-plugin') }), join(root, 'plugins', 'agy-bot'))
@@ -106,7 +133,16 @@ test('宿主同步随分身创建、改名、造型配色、人设变更和删�
       assert.doesNotMatch(read(file), /审阅/)
     }
     assert.equal(JSON.parse(read(join(companion, 'plugin.json'))).displayName, '编辑')
-    assert.match(read(join(companion, 'assets', 'logo.svg')), /#38bdf8/)
+    const logo = join(companion, 'assets', 'logo.svg')
+    const radar = companionLogoSvg({ name: '编辑', mascot: 'radar' })
+    assert.equal(read(logo), radar)
+    const colorOnly = await call('/bots/writer', 'PATCH', { color: '#ff8800' })
+    assert.equal(colorOnly.bot.color, '#ff8800')
+    assert.equal(colorOnly.sync.companions.written, 0)
+    assert.equal(read(logo), radar)
+    const prismRes = await call('/bots/writer', 'PATCH', { mascot: 'prism' })
+    assert.equal(prismRes.sync.companions.written, 1)
+    assert.equal(read(logo), companionLogoSvg({ name: '编辑', mascot: 'prism' }))
 
     await call('/bots/writer/soul', 'PUT', { content: '只核验引用' })
     assert.match(read(agent), /只核验引用/)

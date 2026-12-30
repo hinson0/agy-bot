@@ -9,7 +9,6 @@ import { safeRollback } from '../src/store/database.mjs'
 import { recordRun } from '../src/scheduler/history.mjs'
 import { Store, compileBotContext, getDataDir, redactSecrets } from '../src/store/index.mjs'
 import { MASCOTS, MASCOT_CATEGORIES } from '../src/mascots.mjs'
-import { companionLogoSvg } from '../src/host-sync/names.mjs'
 
 function fixture(t) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-store-'))
@@ -43,6 +42,81 @@ test('数据根、全局用户档案、种子与首次初始化', t => {
   assert.equal(reopened.userProfile(), '用中文')
 })
 
+test('10 类 100 款分身图标均使用唯一的安全矢量图形与品牌色', () => {
+  const categories = new Set(MASCOT_CATEGORIES.map(item => item.id))
+  assert.equal(MASCOT_CATEGORIES.length, 10)
+  assert.equal(categories.size, 10)
+  assert.deepEqual(new Set(MASCOTS.map(item => item.category)), categories)
+  assert.equal(MASCOTS.length, 100)
+  assert.equal(new Set(MASCOTS.map(item => item.id)).size, 100)
+  assert.equal(new Set(MASCOTS.map(item => item.label)).size, 100)
+  assert.equal(new Set(MASCOTS.map(item => JSON.stringify(item.shapes))).size, 100)
+
+  const colors = new Set(['#ffffff', 'white', '#4d41cd', '#675be9', '#9ef8df', '#d8d4ff'])
+  const geometry = new Map([
+    ['path', ['d']], ['circle', ['cx', 'cy', 'r']], ['ellipse', ['cx', 'cy', 'rx', 'ry']],
+    ['rect', ['x', 'y', 'width', 'height']], ['polygon', ['points']]
+  ])
+  const paint = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'fill-opacity']
+  const arity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 }
+  for (const { id, label, keywords, shapes } of MASCOTS) {
+    assert.ok(keywords.trim(), id)
+    assert.match(label, /\p{Script=Han}/u, id)
+    const inks = shapes.flatMap(([, a]) => [a.fill, a.stroke]).filter(Boolean)
+    assert.ok(inks.every(color => colors.has(color)), id)
+    assert.ok(shapes.some(([, a]) => ['#ffffff', 'white'].includes(a.fill) && !('fill-opacity' in a)), id)
+    assert.ok(inks.includes('#4d41cd'), id)
+    const accents = inks.filter(color => color === '#9ef8df')
+    assert.ok(accents.length >= 1 && accents.length <= 2, id)
+    for (const [tag, attrs] of shapes) {
+      const required = geometry.get(tag)
+      assert.ok(required && required.every(key => Object.hasOwn(attrs, key)), id)
+      const allowed = [...required, ...paint]
+      if (tag === 'rect') allowed.push('rx', 'ry')
+      assert.ok(Object.keys(attrs).every(key => allowed.includes(key)), id)
+      assert.ok(attrs.fill || attrs.stroke, id)
+      if (tag === 'path') {
+        assert.match(attrs.d, /^M[\d.,\s+\-MmLlHhVvCcSsQqTtAaZz]+$/, id)
+        for (const [, command, args] of attrs.d.matchAll(/([a-z])([^a-z]*)/gi)) {
+          const count = args.match(/[-+]?\d*\.?\d+/g)?.length ?? 0
+          const size = arity[command.toUpperCase()]
+          assert.ok(size ? count > 0 && count % size === 0 : count === 0, id + ' ' + command)
+        }
+      }
+      if (tag === 'polygon') assert.match(attrs.points, /^[\d.,\s-]+$/, id)
+      for (const key of ['x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry']) {
+        if (key in attrs) assert.ok(Number.isFinite(attrs[key]) && attrs[key] >= 0 && attrs[key] <= 64, id)
+      }
+      if ('fill-opacity' in attrs) assert.ok(attrs['fill-opacity'] > 0 && attrs['fill-opacity'] <= 1, id)
+      if (attrs.stroke) {
+        const width = attrs['stroke-width']
+        assert.ok(Number.isFinite(width) && width > 0, id)
+        if (attrs.stroke !== '#675be9') {
+          assert.equal(attrs['stroke-linecap'], 'round', id)
+          assert.equal(attrs['stroke-linejoin'], 'round', id)
+        }
+      }
+    }
+  }
+})
+
+test('旧 bot.json 的可选配色仍校验并随图标更新保留', t => {
+  const { store, botDir } = fixture(t)
+  const file = join(botDir, 'bot.json')
+  const config = JSON.parse(readFileSync(file, 'utf8'))
+  delete config.color
+  saveJson(file, config)
+  assert.equal(store.getBot(config.id).color, '')
+  saveJson(file, { ...config, mascot: 'owl', color: '#22D3EE' })
+  assert.equal(store.getBot(config.id).color, '#22d3ee')
+  for (const { id } of MASCOTS) {
+    assert.equal(store.updateBot(config.id, { mascot: id }).mascot, id)
+  }
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).color, '#22d3ee')
+  saveJson(file, { ...config, color: 'red' })
+  assert.throws(() => store.getBot(config.id), /配色/)
+})
+
 test('分身 CRUD 只接收安全字段，拒绝路径穿越与软链接', t => {
   const { store, dataDir, botDir } = fixture(t)
   for (const id of ['.', '..', '../user', 'a/b', 'a\\b', '%2e%2e', '', null, 'a'.repeat(65)]) {
@@ -61,18 +135,6 @@ test('分身 CRUD 只接收安全字段，拒绝路径穿越与软链接', t => 
   assert.throws(() => store.updateBot(id, { id: 'ci-bot' }), /标识/)
   assert.throws(() => store.updateBot(id, { mascot: 'dragon' }), /造型/)
   assert.throws(() => store.updateBot(id, { color: 'red' }), /配色/)
-  assert.equal(MASCOTS.length, 100)
-  assert.equal(MASCOT_CATEGORIES.length, 10)
-  assert.equal(new Set(MASCOTS.map(item => item.id)).size, 100)
-  assert.equal(new Set(MASCOTS.map(item => item.label)).size, 100)
-  assert.equal(new Set(MASCOTS.map(item => JSON.stringify(item.shapes))).size, 100)
-  for (const item of [MASCOTS[0], MASCOTS[16], MASCOTS[49], MASCOTS[99]]) {
-    const saved = store.updateBot(id, { mascot: item.id, color: '#22d3ee' })
-    assert.equal(saved.mascot, item.id)
-    const svg = companionLogoSvg(saved)
-    assert.match(svg, /^<svg xmlns=/)
-    assert.ok(svg.includes('#22d3ee'))
-  }
   const patch = { name: '编辑', engine: 'codex', permissionMode: 'workspace-write', defaultCwd: 'docs', mascot: 'radar', color: '#38bdf8' }
   const updated = store.updateBot(id, patch)
   assert.deepEqual(store.getBot(id), { ...bot, ...patch, updatedAt: updated.updatedAt })

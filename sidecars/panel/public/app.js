@@ -120,18 +120,6 @@ function svgIcon(name, size = 14) {
   }, ...shapes)
 }
 
-const PALETTE = [
-  { id: 'sky', label: '天青', hex: '#38bdf8' },
-  { id: 'emerald', label: '翠绿', hex: '#34d399' },
-  { id: 'violet', label: '紫罗兰', hex: '#a78bfa' },
-  { id: 'amber', label: '琥珀', hex: '#fbbf24' },
-  { id: 'rose', label: '玫红', hex: '#fb7185' },
-  { id: 'slate', label: '石墨', hex: '#94a3b8' },
-  { id: 'cyan', label: '湖蓝', hex: '#22d3ee' },
-  { id: 'indigo', label: '靛蓝', hex: '#818cf8' },
-  { id: 'orange', label: '暖橙', hex: '#fb923c' },
-  { id: 'teal', label: '青碧', hex: '#2dd4bf' }
-]
 const FALLBACK_MASCOTS = {
   categories: [{ id: 'bot', label: '机械' }],
   mascots: [
@@ -139,12 +127,11 @@ const FALLBACK_MASCOTS = {
       id: 'visor',
       label: '双眸',
       category: 'bot',
-      keywords: 'robot visor',
+      keywords: 'robot screen eyes bot 机械 机器人',
       shapes: [
-        ['rect', { x: 5.5, y: 8, width: 13, height: 8.5, rx: 3.5, stroke: 'currentColor', 'stroke-width': 1.7 }],
-        ['rect', { x: 8.8, y: 10.9, width: 2, height: 2.8, rx: 1, fill: 'currentColor' }],
-        ['rect', { x: 13.2, y: 10.9, width: 2, height: 2.8, rx: 1, fill: 'currentColor' }],
-        ['path', { d: 'M12 5v3', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round' }]
+        ['path', { d: 'M12 33a14 14 0 0 1 14-14h12a14 14 0 0 1 14 14v2a14 14 0 0 1-14 14H26l-10 6 2-9a14 14 0 0 1-6-11Z', fill: '#ffffff' }],
+        ['path', { d: 'M25 31v6m14-6v6', stroke: '#4d41cd', 'stroke-width': 5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+        ['path', { d: 'M46 5q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9', fill: '#9ef8df', stroke: '#675be9', 'stroke-width': 1.5 }]
       ]
     }
   ]
@@ -157,10 +144,10 @@ const MASCOTS = MASCOT_CATALOG.mascots
 const MASCOT_MAP = new Map(MASCOTS.map(item => [item.id, item]))
 const MASCOT_CATEGORY_LABEL = new Map(MASCOT_CATEGORIES.map(item => [item.id, item.label]))
 const TEMPLATES = [
-  { id: 'blank', name: '空白分身', role: '', mascot: 'visor', color: '#94a3b8', engine: 'agy', soul: '' },
-  { id: 'news', name: 'AI 情报官', role: '每日汇总大模型与开源动态', mascot: 'radar', color: '#38bdf8', engine: 'agy', soul: '先给一句话结论，再列 3 条可验证信源要点；不编造时间或链接，不把普通对话当作实施计划。' },
-  { id: 'ci', name: '构建巡检员', role: '检查构建失败与测试结果', mascot: 'owl', color: '#34d399', engine: 'agy', soul: '只读检查；先说通过/失败状态，再附失败步骤和关键日志摘录。' },
-  { id: 'review', name: 'PR 审查搭档', role: '审查变更风险与边界条件', mascot: 'prism', color: '#a78bfa', engine: 'codex', soul: '先说关键问题与行号依据，不客套；重点看竞态、权限和错误处理。' }
+  { id: 'blank', name: '空白分身', role: '', mascot: 'visor', engine: 'agy', soul: '' },
+  { id: 'news', name: 'AI 情报官', role: '每日汇总大模型与开源动态', mascot: 'radar', engine: 'agy', soul: '先给一句话结论，再列 3 条可验证信源要点；不编造时间或链接，不把普通对话当作实施计划。' },
+  { id: 'ci', name: '构建巡检员', role: '检查构建失败与测试结果', mascot: 'owl', engine: 'agy', soul: '只读检查；先说通过/失败状态，再附失败步骤和关键日志摘录。' },
+  { id: 'review', name: 'PR 审查搭档', role: '审查变更风险与边界条件', mascot: 'prism', engine: 'codex', soul: '先说关键问题与行号依据，不客套；重点看竞态、权限和错误处理。' }
 ]
 
 function hashId(value) {
@@ -170,34 +157,28 @@ function hashId(value) {
   return Math.abs(hash)
 }
 
-function botLook(target) {
-  const idx = hashId(target?.id || target?.name)
-  const mascot = MASCOT_MAP.has(target?.mascot) ? target.mascot : MASCOTS[idx % MASCOTS.length].id
-  const color = /^#[0-9a-fA-F]{6}$/.test(target?.color || '') ? target.color : PALETTE[idx % PALETTE.length].hex
-  return { mascot, color }
+function botMascot(target) {
+  if (MASCOT_MAP.has(target?.mascot)) return target.mascot
+  const key = target?.id || target?.name
+  if (key) return MASCOTS[hashId(key) % MASCOTS.length].id
+  return MASCOT_MAP.has('visor') ? 'visor' : MASCOTS[0].id
 }
 
 function createAvatar(target, size = 26) {
-  const { mascot, color } = botLook(target)
-  const radius = Math.max(6, Math.round(size * 0.28))
-  const inner = Math.round(size * 0.72)
+  const radius = Math.max(5, Math.round(size * 0.28))
   const tile = el('span', {
     class: 'avatar-tile',
-    style: 'width:' + size + 'px;height:' + size + 'px;border-radius:' + radius + 'px;' +
-      'color:color-mix(in srgb,' + color + ' 88%,var(--ab-text));' +
-      'background:color-mix(in srgb,' + color + ' 16%,var(--ab-card));' +
-      'border:1px solid color-mix(in srgb,' + color + ' 34%,transparent);'
+    style: 'width:' + size + 'px;height:' + size + 'px;border-radius:' + radius + 'px;'
   })
-  const entry = MASCOT_MAP.get(mascot) || MASCOT_MAP.get('visor') || MASCOTS[0]
+  const entry = MASCOT_MAP.get(botMascot(target))
   const shapes = entry.shapes.map(([tag, attrs]) => svgEl(tag, attrs))
-  tile.append(svgEl('svg', { width: inner, height: inner, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' }, ...shapes))
+  tile.append(svgEl('svg', { width: size, height: size, viewBox: '0 0 64 64', fill: 'none', 'aria-hidden': 'true' }, ...shapes))
   return tile
 }
 
-function createLookPicker({ mascot, color, compact = false, filterState, onSelect }) {
+function createLookPicker({ mascot, compact = false, filterState, onSelect }) {
   const pickerState = filterState || { category: 'all', query: '', scrollTop: 0 }
   let currentMascot = MASCOT_MAP.has(mascot) ? mascot : MASCOTS[0].id
-  let currentColor = /^#[0-9a-fA-F]{6}$/.test(color || '') ? color.toLowerCase() : PALETTE[0].hex
   const iconSize = compact ? 22 : 26
 
   const root = el('div', { class: 'icon-picker' + (compact ? ' compact' : '') })
@@ -223,7 +204,6 @@ function createLookPicker({ mascot, color, compact = false, filterState, onSelec
 
   const catRow = el('div', { class: 'icon-picker-cats', role: 'tablist', 'aria-label': '图标分类' })
   const grid = el('div', { class: 'mascot-grid' + (compact ? ' compact' : ''), role: 'listbox', 'aria-label': '选择分身图标' })
-  const colorRow = el('div', { class: 'look-colors' })
 
   grid.addEventListener('scroll', () => { pickerState.scrollTop = grid.scrollTop })
 
@@ -293,34 +273,11 @@ function createLookPicker({ mascot, color, compact = false, filterState, onSelec
             node.setAttribute('aria-selected', String(isSel))
           }
           updateMeta(list.length)
-          onSelect({ mascot: currentMascot, color: currentColor })
+          onSelect({ mascot: currentMascot })
         }
-      }, createAvatar({ id: m.id, mascot: m.id, color: currentColor }, iconSize)))
+      }, createAvatar({ mascot: m.id }, iconSize)))
     }
     if (pickerState.scrollTop > 0) grid.scrollTop = pickerState.scrollTop
-  }
-
-  function renderColors() {
-    colorRow.replaceChildren(el('span', { class: 'look-colors-label', text: '配色' }))
-    const swatches = el('div', { class: 'look-swatches' })
-    for (const c of PALETTE) {
-      const active = currentColor === c.hex
-      swatches.append(el('button', {
-        type: 'button',
-        class: 'color-swatch' + (active ? ' active' : ''),
-        style: 'background:' + c.hex + ';',
-        title: c.label,
-        'aria-label': c.label,
-        'aria-pressed': String(active),
-        onclick: () => {
-          currentColor = c.hex
-          renderColors()
-          renderGrid()
-          onSelect({ mascot: currentMascot, color: currentColor })
-        }
-      }))
-    }
-    colorRow.append(swatches)
   }
 
   searchInput.addEventListener('input', e => {
@@ -343,13 +300,12 @@ function createLookPicker({ mascot, color, compact = false, filterState, onSelec
     renderGrid()
     const targetBtn = grid.querySelector('[data-mascot="' + currentMascot + '"]')
     targetBtn?.scrollIntoView({ block: 'nearest' })
-    onSelect({ mascot: currentMascot, color: currentColor })
+    onSelect({ mascot: currentMascot })
   })
 
   renderCats()
   renderGrid()
-  renderColors()
-  root.append(head, catRow, grid, colorRow)
+  root.append(head, catRow, grid)
   return root
 }
 
@@ -796,7 +752,7 @@ async function patchRuntime(data) {
   try {
     const updated = await botApi('', 'PATCH', data)
     applyConfig(active, updated.bot)
-    if (active === bot && ('mascot' in data || 'color' in data)) refreshIdentity()
+    if (active === bot && 'mascot' in data) refreshIdentity()
   } catch (error) {
     notify(error.message)
   } finally {
@@ -1106,7 +1062,7 @@ function openCreateDialog() {
   createLookFilter.query = ''
   createLookFilter.scrollTop = 0
   createDraft = {
-    tpl: 'blank', name: '', role: '', mascot: 'visor', color: '#94a3b8',
+    tpl: 'blank', name: '', role: '', mascot: 'visor',
     engine: engines?.[0]?.id || 'agy', model: 'default', effort: 'default', permissionMode: 'read-only',
     soul: '', botId: '', defaultCwd: ''
   }
@@ -1129,17 +1085,16 @@ function renderCreateDialog() {
         d.name = tpl.id === 'blank' ? '' : tpl.name
         d.role = tpl.role
         d.mascot = tpl.mascot
-        d.color = tpl.color
         d.soul = tpl.soul
         if (availableProviders().some(p => p.id === tpl.engine)) d.engine = tpl.engine
         Object.assign(d, { model: 'default', effort: 'default', permissionMode: 'read-only' })
         renderCreateDialog()
       }
-    }, createAvatar({ id: tpl.id, mascot: tpl.mascot, color: tpl.color }, 16), el('span', { text: tpl.name })))
+    }, createAvatar(tpl, 16), el('span', { text: tpl.name })))
   }
   body.append(tplRow)
 
-  const previewSlot = el('div', { class: 'create-preview-slot' }, createAvatar({ id: 'preview', mascot: d.mascot, color: d.color }, 54))
+  const previewSlot = el('div', { class: 'create-preview-slot' }, createAvatar(d, 54))
   const nameInput = el('input', {
     class: 'input', name: 'name', required: true, placeholder: '给分身起个名字',
     style: 'font-size:14px;font-weight:600;', value: d.name
@@ -1156,12 +1111,10 @@ function renderCreateDialog() {
 
   body.append(createLookPicker({
     mascot: d.mascot,
-    color: d.color,
     filterState: createLookFilter,
-    onSelect: ({ mascot, color }) => {
+    onSelect: ({ mascot }) => {
       d.mascot = mascot
-      d.color = color
-      previewSlot.replaceChildren(createAvatar({ id: 'preview', mascot: d.mascot, color: d.color }, 54))
+      previewSlot.replaceChildren(createAvatar(d, 54))
     }
   }))
 
@@ -1193,7 +1146,6 @@ submit('#createForm', async () => {
     name,
     role: createDraft.role.trim(),
     mascot: createDraft.mascot,
-    color: createDraft.color,
     engine: createDraft.engine,
     model: createDraft.model,
     effort: createDraft.effort,
@@ -1223,18 +1175,16 @@ function renderDrawerHeader() {
   avatarBtn.replaceChildren(createAvatar(bot, 52))
   avatarBtn.setAttribute('aria-expanded', String(lookPickerOpen))
   $('#drawerName').textContent = bot.name
-  $('#drawerSubtitle').textContent = (findProvider(bot.engine).label || bot.engine) + ' · 点击头像可切换造型与配色'
+  $('#drawerSubtitle').textContent = (findProvider(bot.engine).label || bot.engine) + ' · 点击头像可切换图标'
 
   const picker = $('#lookPicker')
   picker.hidden = !lookPickerOpen
   if (!lookPickerOpen) return
-  const look = botLook(bot)
   picker.replaceChildren(createLookPicker({
-    mascot: look.mascot,
-    color: look.color,
+    mascot: botMascot(bot),
     compact: true,
     filterState: drawerLookFilter,
-    onSelect: next => patchRuntime({ mascot: next.mascot, color: next.color })
+    onSelect: ({ mascot }) => patchRuntime({ mascot })
   }))
 }
 
@@ -1459,7 +1409,7 @@ function renderEmptyState() {
   empty.replaceChildren()
   if (!bot) {
     empty.append(
-      createAvatar({ id: 'welcome', mascot: 'visor', color: '#94a3b8' }, 54),
+      createAvatar({ id: 'welcome', mascot: 'visor' }, 54),
       el('h1', { text: '创建第一个常驻分身' }),
       el('p', { text: '每个分身都有独立的人设、私有记忆、技能与定时巡检，支持任意 CLI Provider。' }),
       el('button', { type: 'button', class: 'pill primary', onclick: openCreateDialog }, svgIcon('plus', 14), el('span', { text: '新建分身' }))

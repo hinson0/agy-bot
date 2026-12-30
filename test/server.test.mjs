@@ -153,21 +153,48 @@ test('通讯录和顶栏仅在运行中或有未读时提示，接收跨分身�
   assert.ok(!/\b(?:idle|online)[-_]?(?:dot|indicator)|(?:background|color):\s*(?:green|lime)\b/i.test(html + script + styles))
 })
 
-test('新版头像绘制全部 100 种 SVG，分身运行和未读指示可同时出现，空闲时无圆点', async t => {
+test('工作台统一绘制 100 款分身图标，选择器只提交图标，运行和未读提示独立显示', async t => {
   const { runInNewContext } = await import('node:vm')
   const { request } = await fixture(t)
   const catalog = await (await request('/mascots.js')).text()
   const script = await (await request('/app.js')).text()
+  const styles = await (await request('/app.css')).text()
+  const html = await (await request('/')).text()
+  assert.doesNotMatch(html + script + styles, /look-colors|look-swatches|color-swatch|renderColors|\bPALETTE\b|配色/)
+  assert.doesNotMatch(script, /\bbotLook\b|createDraft\.color|\bd\.color\b|patchRuntime\(\s*\{[^}]*color/)
+  assert.match(html, /title="点击切换分身图标"/)
+  assert.match(script, /点击头像可切换图标/)
+  const tile = styles.match(/\.avatar-tile\s*\{([^}]*)\}/)[1]
+  assert.match(tile, /linear-gradient\(143deg, #8077ff 0%, #4538c8 100%\)/)
+  assert.match(tile, /overflow:\s*hidden/)
+  assert.doesNotMatch(tile, /border:/)
   const start = script.indexOf('const SVG_NS =')
   const end = script.indexOf('const csrf =')
   assert.ok(start > 0 && end > start)
+  const findNode = (root, pred) => {
+    if (pred(root)) return root
+    for (const child of root.children || []) {
+      const hit = findNode(child, pred)
+      if (hit) return hit
+    }
+    return null
+  }
   class Node {
     children = []
     attrs = {}
     style = {}
+    dataset = {}
+    get classList() { return { toggle() {} } }
     constructor(tag, ns) { this.tag = tag; this.ns = ns }
     append(...children) { this.children.push(...children) }
+    replaceChildren(...children) { this.children = children }
+    addEventListener(type, listener) { this['on' + type] = listener }
     setAttribute(key, value) { this.attrs[key] = String(value) }
+    scrollIntoView() {}
+    querySelector(selector) {
+      const match = selector.match(/^\[data-mascot="([^"]+)"\]$/)
+      return match ? findNode(this, node => node !== this && node.dataset?.mascot === match[1]) : null
+    }
   }
   const document = {
     createElement: tag => new Node(tag),
@@ -175,17 +202,65 @@ test('新版头像绘制全部 100 种 SVG，分身运行和未读指示可同�
     createTextNode: text => Object.assign(new Node('#text'), { textContent: text })
   }
   const page = { document, Node, window: {} }
-  runInNewContext(catalog + '\n' + script.slice(start, end), page)
+  runInNewContext(catalog + '\n' + script.slice(start, end) + '\nthis.__exports = { TEMPLATES, botMascot }', page)
+  const { TEMPLATES, botMascot } = page.__exports
+  const mascotIds = new Set(page.window.AGY_BOT_MASCOTS.mascots.map(item => item.id))
+  for (const tpl of TEMPLATES) {
+    assert.ok(!('color' in tpl), tpl.id)
+    assert.ok(mascotIds.has(tpl.mascot), tpl.id)
+    assert.equal(page.createAvatar(tpl, 16).children[0].attrs.viewBox, '0 0 64 64')
+  }
   const shapes = new Set()
   for (const item of page.window.AGY_BOT_MASCOTS.mascots) {
-    const avatar = page.createAvatar({ name: '测试', mascot: item.id, color: '#fb7185' })
+    const avatar = page.createAvatar({ mascot: item.id })
+    assert.deepEqual(avatar, page.createAvatar({ mascot: item.id, color: '#fb7185' }), item.id)
+    assert.equal(avatar.className, 'avatar-tile')
+    assert.doesNotMatch(avatar.style.cssText, /color|background|border:/)
     const [svg] = avatar.children
     assert.equal(svg.ns, 'http://www.w3.org/2000/svg')
     assert.equal(svg.tag, 'svg')
-    assert.match(avatar.style.cssText, /#fb7185/)
+    assert.deepEqual(svg.attrs, { width: '26', height: '26', viewBox: '0 0 64 64', fill: 'none', 'aria-hidden': 'true' })
     shapes.add(JSON.stringify(svg.children.map(n => [n.tag, n.attrs])))
   }
   assert.equal(shapes.size, 100)
+  const fallback = { document, Node, window: {} }
+  runInNewContext(script.slice(start, end), fallback)
+  const ciFallback = botMascot({ id: 'ci-bot', mascot: '' })
+  assert.ok(mascotIds.has(ciFallback))
+  assert.equal(botMascot({ id: 'ci-bot', mascot: 'unknown' }), ciFallback)
+  assert.equal(botMascot({}), 'visor')
+  for (const size of [16, 20, 54, 128]) {
+    const avatar = page.createAvatar({ mascot: 'visor' }, size)
+    assert.deepEqual(fallback.createAvatar({ mascot: 'radar' }, size), avatar)
+    assert.deepEqual(page.createAvatar({}, size), avatar)
+    assert.deepEqual(page.createAvatar({ id: 'ci-bot' }, size), page.createAvatar({ mascot: ciFallback }, size))
+    assert.equal(avatar.children[0].attrs.width, String(size))
+    assert.equal(avatar.children[0].attrs.height, String(size))
+    assert.ok(avatar.style.cssText.includes('border-radius:' + Math.max(5, Math.round(size * 0.28)) + 'px'))
+  }
+  for (const compact of [false, true]) {
+    let selection
+    const picker = page.createLookPicker({ mascot: '', compact, onSelect: next => { selection = { ...next } } })
+    const grid = picker.children.find(node => node.attrs.role === 'listbox')
+    const visorBtn = grid.children.find(node => node.dataset.mascot === 'visor')
+    const owlBtn = grid.children.find(node => node.dataset.mascot === 'owl')
+    assert.equal(grid.children.length, 100)
+    assert.equal(visorBtn.attrs['aria-selected'], 'true')
+    owlBtn.onclick()
+    assert.deepEqual(selection, { mascot: 'owl' })
+    assert.equal(owlBtn.attrs['aria-selected'], 'true')
+    assert.equal(visorBtn.attrs['aria-selected'], 'false')
+    const randomBtn = findNode(picker, node => String(node.className || '').includes('icon-random-btn'))
+    randomBtn.onclick()
+    assert.deepEqual(Object.keys(selection), ['mascot'])
+    assert.ok(mascotIds.has(selection.mascot) && selection.mascot !== 'owl')
+    const catRow = picker.children.find(node => node.attrs.role === 'tablist')
+    catRow.children[2].onclick()
+    const before = selection.mascot
+    randomBtn.onclick()
+    assert.deepEqual(Object.keys(selection), ['mascot'])
+    assert.ok(mascotIds.has(selection.mascot) && selection.mascot !== before)
+  }
   assert.equal(page.botIndicators({ status: 'idle', unreadCount: 0 }).length, 0)
   const [pulse, badge] = page.botIndicators({ status: 'running', unreadCount: 3 })
   assert.match(pulse.className, /pulse/)

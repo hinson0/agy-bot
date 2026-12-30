@@ -4,8 +4,6 @@ import { MASCOT_IDS, MASCOT_SET, mascotSvgShapes } from '../mascots.mjs'
 
 export const companionMarker = '<!-- agy-bot:companion -->'
 
-const PALETTE = ['#38bdf8', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#94a3b8']
-
 function hashId(value) {
   let hash = 0
   const text = String(value || '')
@@ -72,21 +70,27 @@ export function ruleFileNames(bots) {
   return names
 }
 
+function botMascot(bot) {
+  if (MASCOT_SET.has(bot?.mascot)) return bot.mascot
+  const key = bot?.id || bot?.name
+  return key ? MASCOT_IDS[hashId(key) % MASCOT_IDS.length] : 'visor'
+}
+
 export function companionLogoSvg(bot) {
-  const idx = hashId(bot?.id || bot?.name)
-  const mascot = MASCOT_SET.has(bot?.mascot) ? bot.mascot : MASCOT_IDS[idx % MASCOT_IDS.length]
-  const color = /^#[0-9a-fA-F]{6}$/.test(bot?.color || '') ? bot.color.toLowerCase() : PALETTE[idx % PALETTE.length]
+  const mascot = botMascot(bot)
   const title = escapeXml(Array.from(redactSecrets(String(bot?.name ?? 'Agy Bot')).replace(/[\s\p{Cc}]+/gu, ' ').trim()).slice(0, 48).join(''))
-  const shapes = mascotSvgShapes(mascot)
   return [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 24 24" fill="none">',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">',
     '  ' + companionMarker,
     '  <title>' + title + '</title>',
-    '  <rect x="2" y="2" width="20" height="20" rx="5.5" fill="#111827"/>',
-    '  <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="4.9" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-width="1.3" stroke-opacity="0.78"/>',
-    '  <g transform="translate(1.8 1.8) scale(0.85)" style="color:' + color + '">',
-    ...shapes.map(line => '    ' + line),
-    '  </g>',
+    '  <defs>',
+    '    <linearGradient id="sky" x1="9" y1="3" x2="53" y2="62" gradientUnits="userSpaceOnUse">',
+    '      <stop stop-color="#8077ff"/>',
+    '      <stop offset="1" stop-color="#4538c8"/>',
+    '    </linearGradient>',
+    '  </defs>',
+    '  <rect x="1" y="1" width="62" height="62" rx="18" fill="url(#sky)"/>',
+    ...mascotSvgShapes(mascot).map(line => '  ' + line),
     '</svg>',
     ''
   ].join('\n')
