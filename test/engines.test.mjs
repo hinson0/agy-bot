@@ -6,8 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../src/store/index.mjs'
-import { abortBotTurn, getDriver, listDrivers, probeEngines, registerCliDriver, runBotTurn } from '../src/engines/index.mjs'
-import { cliDriver } from '../src/engines/cli.mjs'
+import { cliDriver, createEngineRuntime } from '../src/engines/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 
@@ -75,7 +74,7 @@ if (args[0] === '--version') {
 }
 `
 
-function fixture(t) {
+function fixture(t, runtimeOptions) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-engines-')))
   const env = {
     TEST_DIR: dir, PLUGIN_DATA: dir, PLUGIN_ROOT: join(dir, 'plugin'),
@@ -87,27 +86,29 @@ function fixture(t) {
     env[id.toUpperCase() + '_BIN'] = path
   }
   const store = new Store(dir)
+  const runtime = createEngineRuntime(runtimeOptions)
   const bot = store.updateBot('ci-bot', { defaultCwd: dir, model: 'model-a', effort: 'high' })
   store.userProfile('喜欢短句')
   store.createSkill(bot.id, { name: 'inspect', content: '# 仔细核对' })
   store.updateBot(bot.id, { mountedSkills: ['inspect'] })
-  t.after(() => {
+  t.after(async () => {
+    await runtime.abortAll()
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  return { dir, env, store, bot, record: id => JSON.parse(readFileSync(join(dir, id + '.mjs.json'), 'utf8')) }
+  return { dir, env, store, runtime, bot, record: id => JSON.parse(readFileSync(join(dir, id + '.mjs.json'), 'utf8')) }
 }
 
 for (const engine of ['agy', 'codex']) {
   test(engine + ' 增量、上下文、三档权限、重启续聊与删除清理', async t => {
-    const { dir, env, store, bot, record } = fixture(t)
+    const { dir, env, store, runtime, bot, record } = fixture(t)
     const modes = ['read-only', 'workspace-write', 'full-access']
     bot.engine = engine
     for (const [index, permissionMode] of modes.entries()) {
       const chunks = []
       const db = new Store(dir)
       try {
-        const result = await runBotTurn({
+        const result = await runtime.runTurn({
           store: db, bot, permissionMode, prompt: '巡检', env,
           onDelta(chunk) {
             assert.equal(db.messages(bot.id).at(-1).role, 'user')
@@ -159,31 +160,31 @@ for (const engine of ['agy', 'codex']) {
   })
 
   test(engine + ' 停止忽略 SIGTERM 的子进程，清理后允许新一轮', { timeout: 6000 }, async t => {
-    const { bot, store, env, record } = fixture(t)
+    const { bot, store, runtime, env, record } = fixture(t)
     bot.engine = engine
     const events = []
     const controller = new AbortController()
     let runId
-    const running = runBotTurn({
+    const running = runtime.runTurn({
       store, bot, env, prompt: '等待', signal: controller.signal,
       onEvent(event) { events.push(event.type); runId = event.runId },
       onDelta() {
-        if (engine === 'agy') assert.ok(abortBotTurn(runId))
+        if (engine === 'agy') assert.ok(runtime.abortTurn(runId))
         else controller.abort()
       }
     })
     await assert.rejects(running, { name: 'AbortError' })
     assert.equal(events.at(-1), 'done')
-    assert.equal(abortBotTurn(bot.id), false)
+    assert.equal(runtime.abortTurn(bot.id), false)
     assert.throws(() => process.kill(record(engine).pid, 0), { code: 'ESRCH' })
     assert.deepEqual(store.messages(bot.id).map(m => m.role), ['user'])
-    const reply = await runBotTurn({ store, bot, env, prompt: '继续' })
+    const reply = await runtime.runTurn({ store, bot, env, prompt: '继续' })
     assert.equal(reply.message.content, '你好')
   })
 }
 
-test('自定义 CLI 注册、助手脱敏、切换引擎时不会串用外部线程', async t => {
-  const { store, bot, env, record } = fixture(t)
+test('实例化 EngineRuntime 注册自定义驱动、助手脱敏且实例间不串状态', async t => {
+  const { store, runtime, bot, env, record } = fixture(t)
   const sample = randomUUID()
   const demo = cliDriver({
     id: 'demo', label: '本地示例', login: ['login'], presets: ['mini'],
@@ -193,29 +194,35 @@ test('自定义 CLI 注册、助手脱敏、切换引擎时不会串用外部线
       if (data.type === 'turn.completed') return { delta: sample, session: 'demo-session' }
     }
   })
-  registerCliDriver('demo', demo)
-  assert.equal(getDriver('demo').label, '本地示例')
-  assert.ok(listDrivers().some(d => d.id === 'demo'))
+  runtime.registerDriver('demo', demo)
+  assert.equal(runtime.getDriver('demo').label, '本地示例')
+  assert.ok(runtime.listDrivers().some(d => d.id === 'demo'))
+  // 另一个 EngineRuntime 实例不共享自定义驱动注册表
+  const isolated = createEngineRuntime()
+  assert.equal(isolated.getDriver('demo'), undefined)
+
   const chunks = []
-  const result = await runBotTurn({ store, bot: { ...bot, engine: 'demo' }, prompt: '测试', env,
-    onDelta: text => chunks.push(text) })
+  const result = await runtime.runTurn({
+    store, bot: { ...bot, engine: 'demo' }, prompt: '测试', env,
+    onDelta: text => chunks.push(text)
+  })
   assert.ok(!chunks.join('').includes(sample))
   assert.ok(record('demo').input.includes('测试'))
   assert.match(result.text, /REDACTED/)
   assert.ok(!JSON.stringify(store.messages(bot.id)).includes(sample))
-  await runBotTurn({ store, bot, prompt: '测试', env: { ...env, PLAIN: '1' } })
+  await runtime.runTurn({ store, bot, prompt: '测试', env: { ...env, PLAIN: '1' } })
   assert.ok(!record('agy').args.includes('--conversation'))
   assert.equal(store.messages(bot.id).at(-1).content, '纯文本')
 })
 
 test('引擎缺失、未登录和超时均返回中文诊断，不阻塞其他驱动', async t => {
-  const { env, dir } = fixture(t)
+  const { env, dir, runtime } = fixture(t)
   for (const [extra, timeout, pattern] of [
     [{ AGY_BIN: join(dir, 'missing') }, 3000, /未找到/],
     [{ LOGGED_OUT: '1' }, 3000, /登录/],
     [{ SLOW: '1' }, 120, /超时/]
   ]) {
-    const catalog = await probeEngines({ ...env, ...extra }, timeout)
+    const catalog = await runtime.probeEngines({ ...env, ...extra }, timeout)
     const item = catalog.find(driver => driver.id === 'agy')
     assert.equal(item.available, false)
     assert.match(item.diagnostic, pattern)
@@ -325,48 +332,49 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
 })
 
 test('仅输出完整条目时仍推送正文，变更工作目录不串用原线程', async t => {
-  const { store, env, bot, record } = fixture(t)
+  const { store, runtime, env, bot, record } = fixture(t)
   for (const engine of ['codex', 'agy']) {
     bot.engine = engine
     const chunks = []
-    await runBotTurn({ store, bot, env: { ...env, FINAL_ONLY: '1' }, prompt: '完整条目',
-      onDelta: text => chunks.push(text) })
+    await runtime.runTurn({
+      store, bot, env: { ...env, FINAL_ONLY: '1' }, prompt: '完整条目',
+      onDelta: text => chunks.push(text)
+    })
     assert.deepEqual(chunks, ['完整回复'])
     const cwd = store.path(bot.id, 'skills')
-    await runBotTurn({ store, bot, env, cwd, prompt: '换目录' })
+    await runtime.runTurn({ store, bot, env, cwd, prompt: '换目录' })
     assert.equal(record(engine).cwd, cwd)
     assert.ok(!record(engine).args.some(arg => arg === '--conversation' || arg === 'resume'))
   }
 })
 
-test('不同数据根下的同名分身独立运行，按分身标识中断不会误伤', async t => {
+test('两个独立 EngineRuntime 实例的同名分身互不干扰，按分身标识中止只作用于所属实例', async t => {
   const a = fixture(t)
   const b = fixture(t)
-  const first = runBotTurn({ ...a, prompt: '等待' })
-  const second = runBotTurn({ ...b, prompt: '巡检' })
-  assert.equal(abortBotTurn(a.bot.id), false)
+  const first = a.runtime.runTurn({ store: a.store, bot: a.bot, env: a.env, prompt: '等待' })
+  const second = b.runtime.runTurn({ store: b.store, bot: b.bot, env: b.env, prompt: '巡检' })
+  assert.ok(a.runtime.abortTurn(a.bot.id))
+  await assert.rejects(first, { name: 'AbortError' })
   const { text } = await second
   assert.equal(text, '你好')
-  assert.ok(abortBotTurn(a.bot.id))
-  await assert.rejects(first, { name: 'AbortError' })
 })
 
 test('模型目录失败保留可用状态，驱动拒绝原型属性，异常诊断只保留脱敏尾部', async t => {
-  const { env, bot, store } = fixture(t)
-  const catalog = await probeEngines({ ...env, NO_MODELS: '1' })
+  const { env, bot, store, runtime } = fixture(t)
+  const catalog = await runtime.probeEngines({ ...env, NO_MODELS: '1' })
   const item = catalog.find(driver => driver.id === 'codex')
   assert.equal(item.available, true)
   assert.match(item.diagnostic, /模型目录/)
   for (const id of ['agy', 'codex']) {
     for (const permissionMode of ['constructor', ['full-access']]) {
-      await assert.rejects(getDriver(id).runTurn({ env, permissionMode }), /权限档位/)
+      await assert.rejects(runtime.getDriver(id).runTurn({ env, permissionMode }), /权限档位/)
     }
   }
-  await assert.rejects(getDriver('agy').runTurn({
+  await assert.rejects(runtime.getDriver('agy').runTurn({
     env, permissionMode: 'read-only', cwd: join(env.TEST_DIR, 'missing'), input: '启动检查'
   }), { code: 'ENOENT' })
   const FAIL = randomUUID()
-  await assert.rejects(runBotTurn({ store, bot, prompt: '诊断', env: { ...env, FAIL } }), error => {
+  await assert.rejects(runtime.runTurn({ store, bot, prompt: '诊断', env: { ...env, FAIL } }), error => {
     assert.equal(error.code, 2)
     assert.ok(Buffer.byteLength(error.diagnostic) <= 2048)
     assert.match(error.diagnostic, /诊断 token=\[REDACTED\]/)
@@ -379,8 +387,12 @@ test('长 PEM 分片在 SSE 增量、未闭合时重连快照和最终回复中�
   const { env, store, bot } = fixture(t)
   const release = Promise.withResolvers()
   const sample = randomUUID()
-  registerCliDriver('fragments', {
-    probe: () => ({ available: true }), listModels: () => [],
+  const fragmentsDriver = {
+    id: 'fragments',
+    label: '分片桩',
+    presets: [],
+    probe: () => ({ available: true }),
+    listModels: () => [],
     async runTurn({ onDelta }) {
       onDelta('说明\n-----BEGIN PRIVATE KEY-----\n')
       for (let i = 0; i < 12; i++) onDelta('A'.repeat(500) + '\n')
@@ -389,9 +401,9 @@ test('长 PEM 分片在 SSE 增量、未闭合时重连快照和最终回复中�
       onDelta('\n-----END PRIVATE KEY-----\n结束')
     },
     abortTurn: release.resolve
-  })
+  }
   store.updateBot(bot.id, { engine: 'fragments' })
-  const server = createPanelServer(env)
+  const server = createPanelServer(env, { ports: { drivers: [fragmentsDriver] } })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const base = 'http://127.0.0.1:' + server.address().port + '/api/bots/' + bot.id
@@ -420,29 +432,29 @@ test('长 PEM 分片在 SSE 增量、未闭合时重连快照和最终回复中�
 })
 
 test('agy 模型与思考档位正交规范化，且透传脱敏后的结构化错误', async t => {
-  const { store, bot, env, record } = fixture(t)
+  const { store, runtime, bot, env, record } = fixture(t)
   store.updateBot(bot.id, { engine: 'agy', model: 'gemini-4-carbon-medium', effort: 'high' })
-  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '测试正交', env })
+  await runtime.runTurn({ store, bot: store.getBot(bot.id), prompt: '测试正交', env })
   let args = record('agy').args
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-carbon')
   assert.equal(args[args.indexOf('--effort') + 1], 'high')
   assert.ok(!args.includes('--print'))
 
   store.updateBot(bot.id, { model: 'gemini-4-carbon-medium', effort: 'default' })
-  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '保留后缀', env })
+  await runtime.runTurn({ store, bot: store.getBot(bot.id), prompt: '保留后缀', env })
   args = record('agy').args
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-4-carbon-medium')
   assert.ok(!args.includes('--effort'))
 
   store.updateBot(bot.id, { model: 'gemini-pro-orchestrator', effort: 'high' })
-  await runBotTurn({ store, bot: store.getBot(bot.id), prompt: '忽略思考档位', env })
+  await runtime.runTurn({ store, bot: store.getBot(bot.id), prompt: '忽略思考档位', env })
   args = record('agy').args
   assert.equal(args[args.indexOf('--model') + 1], 'gemini-pro-orchestrator')
   assert.ok(!args.includes('--effort'))
 
   const secret = randomUUID()
   await assert.rejects(
-    runBotTurn({
+    runtime.runTurn({
       store, bot: store.getBot(bot.id), prompt: '触发结构化错误',
       env: { ...env, STRUCTURED_ERROR: 'invalid model token=' + secret }
     }),
@@ -455,11 +467,9 @@ test('agy 模型与思考档位正交规范化，且透传脱敏后的结构化�
 })
 
 test('agy 与 codex 驱动正确解析思考中与工具步骤活动文案', async () => {
-  const { agyDriver } = await import('../src/engines/agy-driver.mjs')
-  const { codexDriver } = await import('../src/engines/codex-driver.mjs')
-  assert.equal(agyDriver.id, 'agy')
-  assert.equal(codexDriver.id, 'codex')
-  // 下面通过 stub 验证真实流式解析输出
+  const runtime = createEngineRuntime()
+  assert.equal(runtime.getDriver('agy').id, 'agy')
+  assert.equal(runtime.getDriver('codex').id, 'codex')
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-activity-')))
   const store = new Store(dir)
   try {
@@ -483,7 +493,7 @@ send({ type: 'item.completed', item: { type: 'agent_message', text: '通过' } }
 send({ type: 'turn.completed' })
 `, { mode: 0o700 })
     const agyEvents = []
-    await runBotTurn({
+    await runtime.runTurn({
       store, bot: { ...store.getBot('ci-bot'), engine: 'agy', defaultCwd: dir }, prompt: '查新闻',
       env: { AGY_BIN: agyStub }, onEvent: event => { if (event.type === 'activity') agyEvents.push(event.activity) }
     })
@@ -492,7 +502,7 @@ send({ type: 'turn.completed' })
     assert.ok(agyEvents.at(-1) === '思考中…')
 
     const codexEvents = []
-    await runBotTurn({
+    await runtime.runTurn({
       store, bot: { ...store.getBot('ci-bot'), engine: 'codex', defaultCwd: dir }, prompt: '跑测试',
       env: { CODEX_BIN: codexStub }, onEvent: event => { if (event.type === 'activity') codexEvents.push(event.activity) }
     })
@@ -508,7 +518,7 @@ send({ event: 'step_update', step_update: { step_index: 5, step_type: 'agent_res
 send({ event: 'result', result: { status: 'SUCCESS', response: '最终正文' } })
 `, { mode: 0o700 })
     const deltas = []
-    const multiResult = await runBotTurn({
+    const multiResult = await runtime.runTurn({
       store, bot: { ...store.getBot('ci-bot'), engine: 'agy', defaultCwd: dir }, prompt: '整理早报',
       env: { AGY_BIN: multiStepStub }, onDelta: chunk => deltas.push(chunk)
     })

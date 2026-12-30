@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { getSyncRoot, syncHost } from '../src/host-sync/sync.mjs'
-import { sendBotSignal } from '../src/host-sync/signal.mjs'
+import { createDefaultWakePort, sendBotSignal } from '../src/host-sync/signal.mjs'
 import { internalMarker } from '../src/host-sync/internal.mjs'
 import { Store } from '../src/store/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
@@ -232,7 +232,7 @@ test('全格式点名仅注入分身信号唤醒指令，不泄漏分身人设�
   }
 })
 
-test('runtime.json 鉴权信号直投 Sidecar 唤醒目标分身，关闭时自动清理', async t => {
+test('WakePort 在线直投 Sidecar 与离线降级 detached 子进程产生完全一致的来信落盘与回复归档', async t => {
   const { data, env } = sandbox(t)
   const binDir = join(data, 'fake-bin')
   mkdirSync(binDir, { recursive: true })
@@ -245,27 +245,127 @@ test('runtime.json 鉴权信号直投 Sidecar 唤醒目标分身，关闭时自�
   const runtimeFile = join(data, 'runtime.json')
   try {
     assert.ok(existsSync(runtimeFile))
-    const receipt = await sendBotSignal({ botId: 'ci-bot', message: '整理一份最新报告', env: serverEnv })
-    assert.equal(receipt.ok, true)
-    assert.equal(receipt.status, 'awakened')
-    assert.equal(receipt.via, 'sidecar')
-    assert.equal(receipt.botName, '巡检助手')
-    for (let i = 0; i < 30; i++) {
+    const online = await sendBotSignal({ botId: 'ci-bot', message: '整理一份最新报告', env: serverEnv })
+    assert.equal(online.ok, true)
+    assert.equal(online.status, 'awakened')
+    assert.equal(online.via, 'sidecar')
+    assert.equal(online.botName, '巡检助手')
+    for (let i = 0; i < 40; i++) {
       const store = new Store(data, { initialize: false })
       const msgs = store.messages('ci-bot')
       store.close()
-      if (msgs.some(m => m.role === 'assistant' && m.content.includes('已后台完成整理'))) break
+      if (msgs.length >= 2) break
       await new Promise(r => setTimeout(r, 40))
     }
-    const store = new Store(data, { initialize: false })
-    const msgs = store.messages('ci-bot')
-    store.close()
-    assert.ok(msgs.some(m => m.role === 'user' && m.content.includes('整理一份最新报告')))
-    assert.ok(msgs.some(m => m.role === 'assistant' && m.content.includes('已后台完成整理')))
   } finally {
     await new Promise(resolve => server.close(resolve))
   }
   assert.ok(!existsSync(runtimeFile))
+
+  // Sidecar 停止后，离线降级到 detached 子进程（复用 Workbench.sendToTarget(..., wait: true)）
+  const offline = await sendBotSignal({ botId: 'ci-bot', message: '整理一份最新报告', env: serverEnv })
+  assert.equal(offline.ok, true)
+  assert.equal(offline.status, 'awakened')
+  assert.equal(offline.via, 'detached')
+  assert.equal(offline.botName, '巡检助手')
+  for (let i = 0; i < 80; i++) {
+    const store = new Store(data, { initialize: false })
+    const msgs = store.messages('ci-bot')
+    store.close()
+    if (msgs.length >= 4) break
+    await new Promise(r => setTimeout(r, 50))
+  }
+
+  const store = new Store(data, { initialize: false })
+  try {
+    const msgs = store.messages('ci-bot')
+    assert.equal(msgs.length, 4)
+    // 在线与离线两条路径落盘的用户来信格式与助手回复完全一致
+    assert.equal(msgs[0].role, 'user')
+    assert.equal(msgs[1].role, 'assistant')
+    assert.equal(msgs[2].role, 'user')
+    assert.equal(msgs[3].role, 'assistant')
+    assert.equal(msgs[0].content, '【来自工作台的传话 · hopCount=1】\n整理一份最新报告')
+    assert.equal(msgs[2].content, msgs[0].content)
+    assert.equal(msgs[1].content, '已后台完成整理')
+    assert.equal(msgs[3].content, msgs[1].content)
+  } finally {
+    store.close()
+  }
+})
+
+test('WakePort 降级与非降级边界，及离线 worker 失败退出码', async t => {
+  const { data, env } = sandbox(t)
+  const store = new Store(data)
+  store.close()
+  t.mock.method(console, 'warn', () => {})
+
+  // 1) runtime.json 损坏 -> 降级调用 detached
+  writeFileSync(join(data, 'runtime.json'), '{bad-json')
+  const spawnCalls = []
+  const port = createDefaultWakePort({
+    spawnFn: (...args) => { spawnCalls.push(args); return { unref() {} } }
+  })
+  const degraded = await sendBotSignal({ botId: 'ci-bot', message: '巡检', env, wakePort: port })
+  assert.equal(degraded.via, 'detached')
+  assert.equal(spawnCalls.length, 1)
+
+  // 2) Sidecar 返回 401 / 503（即使响应体非 JSON）-> 直接抛错，不降级
+  writeFileSync(join(data, 'runtime.json'), JSON.stringify({ port: 12345, token: 'tok' }))
+  const noSpawn = t.mock.fn()
+  const authPort = createDefaultWakePort({
+    fetchFn: async () => new Response('Unauthorized', { status: 401 }),
+    spawnFn: noSpawn
+  })
+  await assert.rejects(() => sendBotSignal({ botId: 'ci-bot', message: '巡检', env, wakePort: authPort }), { status: 401 })
+  assert.equal(noSpawn.mock.callCount(), 0)
+
+  const closingPort = createDefaultWakePort({
+    fetchFn: async () => new Response(JSON.stringify({ error: '工作台正在关闭' }), { status: 503 }),
+    spawnFn: noSpawn
+  })
+  await assert.rejects(() => sendBotSignal({ botId: 'ci-bot', message: '巡检', env, wakePort: closingPort }), { status: 503 })
+  assert.equal(noSpawn.mock.callCount(), 0)
+
+  // 3) Sidecar 返回 200 busy -> 直接透传 via: 'sidecar'，不降级
+  const busyPort = createDefaultWakePort({
+    fetchFn: async () => new Response(JSON.stringify({ ok: false, status: 'busy', reason: '目标分身正在回复' }), { status: 200 }),
+    spawnFn: noSpawn
+  })
+  const busy = await sendBotSignal({ botId: 'ci-bot', message: '巡检', env, wakePort: busyPort })
+  assert.equal(busy.status, 'busy')
+  assert.equal(busy.via, 'sidecar')
+  assert.equal(noSpawn.mock.callCount(), 0)
+
+  // 4) Sidecar 返回 200 但回执非 JSON -> 返回 delivery_unconfirmed，绝不重复拉起 detached
+  const brokenPort = createDefaultWakePort({
+    fetchFn: async () => new Response('not-json', { status: 200 }),
+    spawnFn: noSpawn
+  })
+  const uncertain = await sendBotSignal({ botId: 'ci-bot', message: '巡检', env, wakePort: brokenPort })
+  assert.equal(uncertain.status, 'delivery_unconfirmed')
+  assert.equal(uncertain.via, 'sidecar')
+  assert.equal(noSpawn.mock.callCount(), 0)
+
+  // 5) --detached-worker 引擎失败时退出码为 1、保留来信且无助手回复
+  const failingAgy = join(data, 'fail-agy.mjs')
+  writeFileSync(failingAgy, '#!/usr/bin/env node\nprocess.exit(2)\n', { mode: 0o700 })
+  const signalScript = fileURLToPath(new URL('../src/host-sync/signal.mjs', import.meta.url))
+  const exitCode = await new Promise(resolve => {
+    execFile(process.execPath, [signalScript, '--detached-worker', 'ci-bot', '离线失败任务'], {
+      env: { ...env, AGY_BIN: failingAgy }, timeout: 5000
+    }, error => resolve(error?.code ?? 0))
+  })
+  assert.equal(exitCode, 1)
+  const verifyStore = new Store(data, { initialize: false })
+  try {
+    const msgs = verifyStore.messages('ci-bot')
+    assert.equal(msgs.length, 1)
+    assert.equal(msgs[0].role, 'user')
+    assert.match(msgs[0].content, /离线失败任务/)
+  } finally {
+    verifyStore.close()
+  }
 })
 
 test('旧收件箱迁移、内部会话跳过、合并客串与不可信摘要，仅消费一次', async t => {

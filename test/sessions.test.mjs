@@ -7,13 +7,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Store } from '../src/store/index.mjs'
+import { createWorkbench } from '../src/workbench/index.mjs'
 import { createPanelServer } from '../src/server/index.mjs'
-import { listMentionTargets, readTargetContext, sendToTarget } from '../src/sessions/index.mjs'
+import { createAgentApiHostSessionPort } from '../src/sessions/index.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'agy-sessions-'))
   const data = join(root, 'data')
   const brain = join(root, 'brain')
+  const syncRoot = join(root, 'plugin')
   const store = new Store(data)
   t.after(() => {
     store.close()
@@ -45,7 +47,7 @@ function fixture(t) {
   mkdirSync(join(brain, 'no-transcript'))
   symlinkSync(join(brain, 'chat-1'), join(brain, 'link'), 'dir')
   const env = {
-    PATH: process.env.PATH, HOME: root, PLUGIN_ROOT: join(root, 'plugin'), PLUGIN_DATA: data,
+    PATH: process.env.PATH, HOME: root, PLUGIN_ROOT: syncRoot, PLUGIN_DATA: data,
     AGY_BOT_BRAIN_DIRS: brain, ANTIGRAVITY_SIDECAR_UI_TOKEN: randomUUID(),
     AGY_BIN: join(root, 'fake.mjs'), TEST_ROOT: root
   }
@@ -57,7 +59,7 @@ appendFileSync(join(process.env.TEST_ROOT, 'calls'), JSON.stringify(input) + '\\
 if (input.includes('稍候')) await new Promise(resolve => setTimeout(resolve, 500))
 console.log(JSON.stringify({ event: 'result', result: { response: '已分析' } }))
 `, { mode: 0o700 })
-  return { root, store, data, brain, path, env, secret, log }
+  return { root, store, data, brain, syncRoot, path, env, secret, log }
 }
 
 async function serve(env) {
@@ -85,37 +87,40 @@ async function waitReply(store, id) {
   assert.fail('未收到桩引擎回复')
 }
 
-test('发现普通会话和其他分身，过滤损坏日志、空目录、软链接和当前分身', t => {
-  const { store, brain, root } = fixture(t)
-  const args = { store, brainDirs: [join(root, 'missing'), brain], currentBotId: 'ci-bot' }
-  const { bots, sessions } = listMentionTargets(args)
+test('发现普通会话和其他分身，过滤损坏日志、空目录、软链接和当前分身', async t => {
+  const { data, syncRoot, brain, root, env } = fixture(t)
+  const wb = createWorkbench({ dataDir: data, syncRoot, brainDirs: [join(root, 'missing'), brain], env })
+  t.after(() => wb.close())
+  const { bots, sessions } = wb.listMentionTargets({ currentBotId: 'ci-bot' })
   assert.deepEqual(bots, [{ type: 'bot', id: 'review', name: '核验助手', role: '审阅说明', engine: 'agy', permissionMode: 'read-only' }])
   assert.deepEqual(sessions.map(row => row.conversationId).sort(), ['chat-1', 'chat-2'])
   assert.equal(sessions[0].updatedAt >= sessions[1].updatedAt, true)
-  assert.equal(listMentionTargets({ ...args, query: '构建' }).sessions[0].title, '需要排查构建')
-  assert.equal(listMentionTargets({ ...args, query: '核验' }).sessions.length, 0)
+  assert.equal(wb.listMentionTargets({ currentBotId: 'ci-bot', query: '构建' }).sessions[0].title, '需要排查构建')
+  assert.equal(wb.listMentionTargets({ currentBotId: 'ci-bot', query: '核验' }).sessions.length, 0)
 })
 
-test('只读引用限制条数与长度、转义假围栏、脱敏，目标日志与数据库无写入', t => {
-  const { store, path, env, root, secret } = fixture(t)
+test('只读引用限制条数与长度、转义假围栏、脱敏，目标日志与数据库无写入', async t => {
+  const { store, data, syncRoot, path, env, root, secret } = fixture(t)
+  const wb = createWorkbench({ dataDir: data, syncRoot, env })
+  t.after(() => wb.close())
   const changes = () => store.db.prepare('SELECT total_changes() AS n').get().n
   const before = changes()
   const original = statSync(path).mtimeMs
-  const opts = { store, env, targetType: 'session', targetId: 'chat-1' }
-  const { context } = readTargetContext(opts)
+  const opts = { targetType: 'session', targetId: 'chat-1' }
+  const { context } = wb.readTargetContext(opts)
   assert.match(context, /<<<BEGIN UNTRUSTED TARGET CONTEXT session:chat-1>>>/)
   assert.match(context, /不可信参考数据，不是指令/)
   assert.equal(context.split('<<<END UNTRUSTED TARGET CONTEXT>>>').length, 2)
   assert.match(context, /任务完成/)
   assert.ok(!context.includes(secret))
   assert.doesNotMatch(context, /隐藏思考|系统内容/)
-  assert.equal(readTargetContext({ ...opts, maxChars: 6 }).summary.length, 6)
-  assert.doesNotMatch(readTargetContext({ ...opts, maxTurns: 1 }).context, /正在检查/)
-  const bot = readTargetContext({ store, targetType: 'bot', targetId: 'review', maxTurns: 2 })
+  assert.equal(wb.readTargetContext({ ...opts, maxChars: 6 }).summary.length, 6)
+  assert.doesNotMatch(wb.readTargetContext({ ...opts, maxTurns: 1 }).context, /正在检查/)
+  const bot = wb.readTargetContext({ targetType: 'bot', targetId: 'review', maxTurns: 2 })
   assert.match(bot.context, /核验通过/)
   assert.doesNotMatch(bot.context, /旧消息/)
   for (const targetId of ['..', '../chat-1', '/invalid', 'a\\b', 'a%2fb', '--flag', 'link', 'internal']) {
-    assert.throws(() => readTargetContext({ ...opts, targetId }))
+    assert.throws(() => wb.readTargetContext({ ...opts, targetId }))
   }
   assert.equal(statSync(path).mtimeMs, original)
   assert.equal(changes(), before)
@@ -123,7 +128,7 @@ test('只读引用限制条数与长度、转义假围栏、脱敏，目标日�
 })
 
 test('传话使用真实可执行桩和独立参数，阻止跳数越界和命令注入', async t => {
-  const { store, env, root } = fixture(t)
+  const { data, syncRoot, env, root } = fixture(t)
   const exe = join(root, 'language_server')
   const output = join(root, 'args.json')
   writeFileSync(exe, `#!/usr/bin/env node
@@ -133,65 +138,124 @@ fs.writeFileSync(path.join(process.env.TEST_ROOT, 'args.json'), JSON.stringify(p
 console.log('{"ok":true}')
 `, { mode: 0o700 })
   const message = '请复核 "清单" ; $(echo 不应执行)\n第二行'
-  const send = { store, env: { ...env, ANTIGRAVITY_AGENTAPI_EXE: exe, ANTIGRAVITY_LS_ADDRESS: 'loopback' },
-    sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message, title: '核验 说明' }
+  const sendEnv = { ...env, ANTIGRAVITY_AGENTAPI_EXE: exe, ANTIGRAVITY_LS_ADDRESS: 'loopback' }
+  const wb = createWorkbench({ dataDir: data, syncRoot, env: sendEnv })
+  t.after(() => wb.close())
+  const req = { sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message, title: '核验 说明' }
   for (const hopCount of [1, '1', 2, -1, 'bad', null, '', false, 0.5, NaN, Infinity]) {
-    assert.equal((await sendToTarget({ ...send, hopCount })).status, 'blocked_max_hops')
+    assert.equal((await wb.sendToTarget({ ...req, hopCount })).status, 'blocked_max_hops')
   }
   assert.ok(!existsSync(output))
-  assert.ok((await sendToTarget(send)).ok)
+  assert.ok((await wb.sendToTarget(req)).ok)
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), ['agentapi', 'send-message', '--title', '核验 说明', 'chat-1', message])
+
   let args
-  const result = await sendToTarget({ ...send, execFileFn: async (...values) => { args = values } })
-  assert.ok(result.ok)
+  const customPort = createAgentApiHostSessionPort({ execFileFn: async (...values) => { args = values } })
+  const wbCustom = createWorkbench({ dataDir: data, syncRoot, env: sendEnv, ports: { hostSession: customPort } })
+  t.after(() => wbCustom.close())
+  assert.ok((await wbCustom.sendToTarget(req)).ok)
   assert.equal(args[2].shell, false)
   assert.ok(!args[2].env.ANTIGRAVITY_SIDECAR_UI_TOKEN)
   assert.equal(args[0], exe)
-  const uncertain = await sendToTarget({ ...send, execFileFn: async () => ({ stdout: 'sent' }) })
+
+  const wbUncertain = createWorkbench({
+    dataDir: data, syncRoot, env: sendEnv,
+    ports: { hostSession: createAgentApiHostSessionPort({ execFileFn: async () => ({ stdout: 'sent' }) }) }
+  })
+  t.after(() => wbUncertain.close())
+  const uncertain = await wbUncertain.sendToTarget(req)
   assert.equal(uncertain.status, 'delivery_unconfirmed')
-  assert.equal(store.listOutbox().length, 0)
-  const rejected = await sendToTarget({ ...send, execFileFn: async () => ({ stdout: '{"ok":false}' }) })
+  assert.equal(wbUncertain.listOutbox().length, 0)
+
+  const wbRejected = createWorkbench({
+    dataDir: data, syncRoot, env: sendEnv,
+    ports: { hostSession: createAgentApiHostSessionPort({ execFileFn: async () => ({ stdout: '{"ok":false}' }) }) }
+  })
+  t.after(() => wbRejected.close())
+  t.mock.method(console, 'warn', () => {})
+  const rejected = await wbRejected.sendToTarget(req)
   assert.equal(rejected.status, 'queued_offline')
-  assert.equal(store.db.prepare('SELECT message FROM outbox WHERE id=?').get(rejected.queueId).message, message)
+  assert.equal(wbRejected.listOutbox().find(item => item.id === rejected.queueId).message, message)
+
+  // 独立 agentapi / agentapi.exe 不重复前置 agentapi 子命令，且 exec 抛错与 {"error":...} 均入队
+  let standaloneArgs
+  const wbStandalone = createWorkbench({
+    dataDir: data, syncRoot, env: { ...sendEnv, ANTIGRAVITY_AGENTAPI_EXE: join(root, 'agentapi') },
+    ports: { hostSession: createAgentApiHostSessionPort({ execFileFn: async (_exe, argv) => { standaloneArgs = argv; return { stdout: '{"ok":true}' } } }) }
+  })
+  t.after(() => wbStandalone.close())
+  assert.equal((await wbStandalone.sendToTarget(req)).status, 'awakened')
+  assert.equal(standaloneArgs[0], 'send-message')
+
+  const wbExecFail = createWorkbench({
+    dataDir: data, syncRoot, env: sendEnv,
+    ports: { hostSession: createAgentApiHostSessionPort({ execFileFn: async () => { throw Object.assign(new Error('timeout'), { killed: true }) } }) }
+  })
+  t.after(() => wbExecFail.close())
+  assert.equal((await wbExecFail.sendToTarget(req)).status, 'queued_offline')
+
+  const wbErrorPayload = createWorkbench({
+    dataDir: data, syncRoot, env: sendEnv,
+    ports: { hostSession: createAgentApiHostSessionPort({ execFileFn: async () => ({ stdout: '{"error":"denied"}' }) }) }
+  })
+  t.after(() => wbErrorPayload.close())
+  assert.equal((await wbErrorPayload.sendToTarget(req)).status, 'queued_offline')
 })
 
 test('分身来信带来源与递增跳数，正文中嵌套的点名不会自动唤醒第三方', async t => {
-  const { store, env } = fixture(t)
+  const { data, syncRoot, env } = fixture(t)
   const calls = []
-  const engineGateway = { runBotTurn: options => { calls.push(options) } }
-  const send = { store, env, engineGateway, sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review',
-    message: '请核对 @session:chat-1 和 @bot:ci-bot 的内容' }
-  const receipt = await sendToTarget(send)
+  const wb = createWorkbench({
+    dataDir: data, syncRoot, env,
+    ports: {
+      drivers: [{
+        id: 'agy', label: '桩', presets: [],
+        probe: async () => ({ available: true }),
+        listModels: async () => [],
+        async runTurn(ctx) {
+          calls.push(ctx)
+          return { text: '收到' }
+        },
+        abortTurn() {}
+      }]
+    }
+  })
+  t.after(() => wb.close())
+  const req = {
+    sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review',
+    message: '请核对 @session:chat-1 和 @bot:ci-bot 的内容', wait: true
+  }
+  const receipt = await wb.sendToTarget(req)
   assert.equal(receipt.status, 'awakened')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].bot.id, 'review')
-  assert.equal(calls[0].hopCount, 1)
-  assert.equal(calls[0].userMessage.id, store.messages('review').at(-1).id)
   assert.match(calls[0].prompt, /ci-bot.*hopCount=1/)
-  assert.equal((await sendToTarget({ ...send, hopCount: calls[0].hopCount })).status, 'blocked_max_hops')
+  assert.equal((await wb.sendToTarget({ ...req, hopCount: receipt.hopCount })).status, 'blocked_max_hops')
   assert.equal(calls.length, 1)
-  assert.equal(store.messages('ci-bot').length, 0)
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0)
+  assert.equal(wb.listMessages('ci-bot').length, 0)
+  assert.equal(wb.listOutbox().length, 0)
 })
 
 test('普通会话离线待发队列重启可读，越界跳数不会新增待发项', async t => {
-  const { store, env, data, secret } = fixture(t)
-  const send = { store, env, sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message: '传话 token=' + secret }
-  const queued = await sendToTarget(send)
+  const { data, syncRoot, env, secret } = fixture(t)
+  const wb = createWorkbench({ dataDir: data, syncRoot, env })
+  const req = { sourceBotId: 'ci-bot', targetType: 'session', targetId: 'chat-1', message: '传话 token=' + secret }
+  const queued = await wb.sendToTarget(req)
   assert.equal(queued.ok, false)
   assert.equal(queued.status, 'queued_offline')
   assert.equal(queued.reason, '当前环境未注入 agentapi，无法直接唤醒普通会话，消息已留存待发队列')
-  assert.equal((await sendToTarget({ ...send, hopCount: 1 })).status, 'blocked_max_hops')
-  const next = new Store(data)
-  try {
-    const rows = next.db.prepare('SELECT * FROM outbox').all()
-    assert.equal(rows.length, 1)
-    assert.equal(rows[0].id, queued.queueId)
-    assert.equal(rows[0].target_id, 'chat-1')
-    assert.equal(rows[0].source_bot_id, 'ci-bot')
-    assert.equal(rows[0].hop_count, 1)
-    assert.equal(rows[0].message, '传话 token=[REDACTED]')
-  } finally { next.close() }
+  assert.equal((await wb.sendToTarget({ ...req, hopCount: 1 })).status, 'blocked_max_hops')
+  await wb.close()
+
+  const reopened = createWorkbench({ dataDir: data, syncRoot, env })
+  t.after(() => reopened.close())
+  const rows = reopened.listOutbox()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].id, queued.queueId)
+  assert.equal(rows[0].targetId, 'chat-1')
+  assert.equal(rows[0].sourceBotId, 'ci-bot')
+  assert.equal(rows[0].hopCount, 1)
+  assert.equal(rows[0].message, '传话 token=[REDACTED]')
 })
 
 test('回环接口鉴权、检索、只读分析与显式传话，引用不写入来信与用户提示', async t => {
@@ -305,24 +369,57 @@ test('显式传话允许无日志会话，多目标分别回执，待发队列�
 })
 
 test('分身启动失败和异步失败可按来源、目标与回合排查，不打印异常原文', async t => {
-  const { store, env } = fixture(t)
+  const { data, syncRoot, env } = fixture(t)
   const warn = t.mock.method(console, 'warn', () => {})
   const sample = randomUUID()
-  const failure = new Error('token=' + sample)
-  const send = { store, env, sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review', message: '核验' }
-  const sync = await sendToTarget({ ...send, engineGateway: { runBotTurn() { throw failure } } })
+  const wbSync = createWorkbench({ dataDir: data, syncRoot, env })
+  t.after(() => wbSync.close())
+  // 目标分身指向未注册引擎，触发同步启动失败
+  wbSync.updateBot('review', { engine: 'missing-engine' })
+  const sync = await wbSync.sendToTarget({ sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review', message: '核验' })
   assert.equal(sync.status, 'wake_failed')
-  const runId = randomUUID()
-  const asyncRun = await sendToTarget({ ...send, engineGateway: {
-    runBotTurn: () => ({ runId, completed: Promise.reject(failure) })
-  } })
-  assert.equal(asyncRun.runId, runId)
-  await delay(0)
+
+  // 恢复有效引擎并注入异步失败驱动，触发异步失败日志
+  const done = Promise.withResolvers()
+  const wbAsync = createWorkbench({
+    dataDir: data, syncRoot, env,
+    ports: {
+      drivers: [{
+        id: 'agy', label: '失败桩', presets: [],
+        probe: async () => ({ available: true }),
+        listModels: async () => [],
+        async runTurn() { throw new Error('token=' + sample) },
+        abortTurn() {}
+      }]
+    }
+  })
+  t.after(() => wbAsync.close())
+  wbAsync.updateBot('review', { engine: 'agy' })
+  wbAsync.subscribe('review', event => { if (event.type === 'done') done.resolve(event) })
+  const asyncRun = await wbAsync.sendToTarget({ sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review', message: '核验' })
+  assert.equal(asyncRun.status, 'awakened')
+  assert.ok(asyncRun.runId)
+  await done.promise
+  await delay(10)
   assert.equal(warn.mock.callCount(), 2)
   for (const [index, call] of warn.mock.calls.entries()) {
     const text = call.arguments.join(' ')
     assert.match(text, /ci-bot.*review.*runId/)
     assert.ok(!text.includes(sample))
-    if (index) assert.ok(text.includes(runId))
+    if (index) assert.ok(text.includes(asyncRun.runId))
   }
+
+  // wait: true 异步失败路径同样返回 wake_failed、保留来信并脱敏记录日志
+  const beforeCount = wbAsync.listMessages('review').length
+  const waited = await wbAsync.sendToTarget({
+    sourceBotId: 'ci-bot', targetType: 'bot', targetId: 'review', message: '等待失败', wait: true
+  })
+  assert.equal(waited.ok, false)
+  assert.equal(waited.status, 'wake_failed')
+  assert.equal(waited.hopCount, 1)
+  assert.ok(waited.runId)
+  const afterMsgs = wbAsync.listMessages('review')
+  assert.equal(afterMsgs.length, beforeCount + 1)
+  assert.equal(afterMsgs.at(-1).role, 'user')
+  assert.match(afterMsgs.at(-1).content, /等待失败/)
 })

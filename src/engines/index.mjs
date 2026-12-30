@@ -3,91 +3,13 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { compileBotContext, redactSecrets } from '../store/index.mjs'
 import { check, directory, slug } from '../store/files.mjs'
-import { agyDriver } from './agy-driver.mjs'
-import { codexDriver } from './codex-driver.mjs'
+import { createAgyDriver } from './agy-driver.mjs'
+import { createCodexDriver } from './codex-driver.mjs'
+import { cliDriver } from './cli.mjs'
 import { internalMarker } from '../host-sync/internal.mjs'
 
-const drivers = new Map()
-const active = new Map()
-const efforts = ['low', 'medium', 'high', 'xhigh']
-
-/**
- * 仅由本机代码注册，不从请求读取可执行命令。
- * probe({ env, signal }) 返回 { available, version, diagnostic }，listModels 返回模型 ID 数组。
- * runTurn({ runId, bot, prompt, context, input, cwd, model, effort, permissionMode,
- *   engineSessionId, env, signal, onDelta }) 推送文本增量，返回 { text, engineSessionId }。
- * abortTurn(runId) 负责终止对应任务，runTurn 须等进程清理完成才结束。
- */
-export function registerCliDriver(id, adapter) {
-  slug(id)
-  check(!drivers.has(id), '引擎已注册')
-  const driver = { id, label: adapter.label || id, presets: adapter.presets ?? [] }
-  for (const method of ['probe', 'listModels', 'runTurn', 'abortTurn']) {
-    check(typeof adapter[method] === 'function', '驱动缺少 ' + method)
-    driver[method] = adapter[method].bind(adapter)
-  }
-  drivers.set(id, driver)
-  return driver
-}
-
-export function listDrivers() { return [...drivers.values()] }
-export function getDriver(id) { return drivers.get(id) }
-
-registerCliDriver('agy', agyDriver)
-registerCliDriver('codex', codexDriver)
-
-export async function probeEngines(env = process.env, timeout = 4500) {
-  return Promise.all(listDrivers().map(async driver => {
-    const { id, label } = driver
-    const info = { id, label, efforts, models: [], available: false, version: '', diagnostic: '' }
-    const controller = new AbortController()
-    const options = { env, signal: controller.signal }
-    let timer
-    const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort()
-        reject(new Error('超时'))
-      }, timeout)
-    })
-    try {
-      const status = await Promise.race([driver.probe(options), expired])
-      info.version = status.version ?? ''
-      if (!status.available) {
-        info.diagnostic = redactSecrets(status.diagnostic || '引擎不可用，请检查安装和登录状态')
-        return info
-      }
-      info.available = true
-      const models = await Promise.race([driver.listModels(options), expired])
-      check(Array.isArray(models), '模型目录无效')
-      info.models = models
-    } catch {
-      if (info.available) {
-        info.models = driver.presets
-        info.diagnostic = '引擎可用，模型目录读取失败，可使用默认模型或手动输入'
-      } else {
-        info.diagnostic = controller.signal.aborted ? '引擎探测超时，请检查网络连接' : '引擎不可用，请检查安装、登录和网络连接'
-      }
-    } finally {
-      clearTimeout(timer)
-    }
-    return info
-  }))
-}
-
-export function currentTurn(botId, store) {
-  return [...active.values()].find(run => run.botId === botId && run.root === resolve(store.root))
-}
-
-export function abortBotTurn(botIdOrRunId) {
-  let run = active.get(botIdOrRunId)
-  if (!run) {
-    const matching = [...active.values()].filter(item => item.botId === botIdOrRunId)
-    if (matching.length === 1) run = matching[0]
-  }
-  if (!run) return false
-  run.controller.abort()
-  return true
-}
+export const efforts = Object.freeze(['low', 'medium', 'high', 'xhigh'])
+export { cliDriver, createAgyDriver, createCodexDriver }
 
 export function workDir(store, bot, cwd) {
   const path = cwd || bot.defaultCwd
@@ -97,87 +19,241 @@ export function workDir(store, bot, cwd) {
   return absolute
 }
 
-// 同步占用分身并落盘，HTTP 可立即返回。直接调用 runBotTurn 则等待整轮结束。
-export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.permissionMode,
-  additionalContext = '', userMessage: savedMessage, onDelta = () => {}, onEvent = () => {}, signal, env = process.env }) {
-  signal?.throwIfAborted()
-  check(!currentTurn(bot.id, store), '该分身正在回复，请先停止当前回合', 409)
-  const driver = getDriver(bot.engine)
-  check(driver, '尚未注册该执行引擎')
-  check(['read-only', 'workspace-write', 'full-access'].includes(permissionMode), '权限档位无效')
-  const model = bot.model === 'default' ? undefined : bot.model
-  const effort = bot.effort === 'default' ? undefined : bot.effort
-  check(!model || !/^-|[\r\n\0]/.test(model), '模型标识无效')
-  check(!effort || efforts.includes(effort), '思考档位无效')
-  cwd = workDir(store, bot, cwd)
-  const userMessage = savedMessage ?? store.addMessage(bot.id, prompt)
-  const controller = new AbortController()
-  const runId = 'run:' + randomUUID()
-  const run = { runId, botId: bot.id, root: resolve(store.root), userMessage, controller, text: '', activity: '思考中…', startedAt: Date.now(), hasText: false }
-  active.set(runId, run)
-  const abort = () => controller.abort()
-  signal?.addEventListener('abort', abort, { once: true })
-  controller.signal.addEventListener('abort', () => driver.abortTurn(runId), { once: true })
-  const event = (type, fields) => onEvent({ type, botId: bot.id, runId, ...fields })
-
-  async function execute() {
-    let status = 'completed'
-    try {
-      event('status', { status: 'running', userMessage, activity: run.activity, startedAt: run.startedAt })
-      const baseContext = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
-      const context = [baseContext, additionalContext].filter(Boolean).join('\n\n')
-      const input = internalMarker + '\n' + context + '\n\n## 用户消息\n' + userMessage.content
-      let masked = false
-      const result = await driver.runTurn({
-        runId, bot, model, effort, permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' },
-        context, input, prompt: userMessage.content,
-        engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal,
-        onActivity(label) {
-          if (controller.signal.aborted || !active.has(runId)) return
-          const clean = redactSecrets(String(label ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120)
-          if (!clean || clean === run.activity) return
-          run.activity = clean
-          event('activity', { activity: clean, startedAt: run.startedAt })
-        },
-        onDelta(chunk) {
-          if (controller.signal.aborted || !active.has(runId) || !chunk) return
-          if (!run.hasText) {
-            run.hasText = true
-            run.activity = '正在生成回复…'
-          }
-          // 凭据可能跨多个 delta。命中后停止展示后续原始片段，等完整回复脱敏后替换。
-          const window = masked ? '' : run.text.slice(-4096) + chunk
-          run.text += chunk
-          if (masked) return
-          masked = redactSecrets(window) !== window
-          const delta = masked ? '[REDACTED]' : chunk
-          onDelta(delta)
-          event('delta', { delta })
-        }
-      })
-      controller.signal.throwIfAborted()
-      const text = result?.text || run.text
-      check(text.trim(), '引擎没有返回文本，请检查模型和登录状态')
-      const session = result?.engineSessionId
-      const engineSessionId = typeof session === 'string' && /^[\w][\w.:-]{0,255}$/.test(session) &&
-        session === redactSecrets(session) ? session : undefined
-      const message = store.saveReply(bot.id, text, { engine: driver.id, cwd, engineSessionId })
-      event('message', { message })
-      return { runId, userMessage, message, engineSessionId, text: message.content }
-    } catch (error) {
-      status = controller.signal.aborted ? 'aborted' : 'error'
-      if (status === 'error') event('error', { error: redactSecrets(error.message || '执行失败') })
-      throw error
-    } finally {
-      signal?.removeEventListener('abort', abort)
-      active.delete(runId)
-      event('done', { status })
-    }
+function normalizeDriver(id, adapter) {
+  slug(id)
+  check(adapter && typeof adapter === 'object', '驱动配置无效')
+  const label = adapter.label === undefined ? id : adapter.label
+  check(typeof label === 'string' && label.trim(), '驱动名称无效')
+  const presets = adapter.presets ?? []
+  check(Array.isArray(presets) && presets.every(item => typeof item === 'string'), '驱动预设模型列表无效')
+  const driver = { id, label, presets: Object.freeze([...presets]) }
+  for (const method of ['probe', 'listModels', 'runTurn', 'abortTurn']) {
+    check(typeof adapter[method] === 'function', '驱动缺少 ' + method)
+    driver[method] = adapter[method].bind(adapter)
   }
-  run.completed = execute()
-  return run
+  return Object.freeze(driver)
 }
 
-export async function runBotTurn(options) {
-  return startBotTurn(options).completed
+function turnView(run) {
+  return Object.freeze({
+    runId: run.runId,
+    botId: run.botId,
+    userMessage: run.userMessage,
+    partial: redactSecrets(run.text),
+    activity: redactSecrets(run.activity || '思考中…'),
+    startedAt: run.startedAt
+  })
+}
+
+/**
+ * 实例化执行引擎运行态：每个实例独立持有驱动注册表与活跃回合表，零进程级全局可变单例。
+ *
+ * EngineDriverPort 契约：
+ * - 必填：{ id, probe({ env, signal }), listModels({ env, signal }), runTurn(ctx), abortTurn(runId) }
+ * - 可选：{ label?, presets? }
+ * - 排空不变量：触发 abortTurn(runId) 或 signal 中止后，runTurn 须等待子进程清理完成再结束。
+ */
+export function createEngineRuntime({ drivers: extraDrivers = [], includeBuiltins = true } = {}) {
+  const registry = new Map()
+  const active = new Map()
+
+  function registerDriver(idOrAdapter, maybeAdapter, { override = false } = {}) {
+    const id = typeof idOrAdapter === 'string' ? idOrAdapter : idOrAdapter?.id
+    const adapter = typeof idOrAdapter === 'string' ? maybeAdapter : idOrAdapter
+    const driver = normalizeDriver(id, adapter)
+    check(override || !registry.has(driver.id), '引擎已注册')
+    registry.set(driver.id, driver)
+    return driver
+  }
+
+  if (includeBuiltins) {
+    registerDriver(createAgyDriver())
+    registerDriver(createCodexDriver())
+  }
+  check(Array.isArray(extraDrivers), '驱动列表应为数组')
+  for (const adapter of extraDrivers) {
+    registerDriver(adapter, undefined, { override: true })
+  }
+
+  function listDrivers() { return [...registry.values()] }
+  function getDriver(id) { return registry.get(id) }
+
+  async function probeEngines(env = process.env, timeout = 4500) {
+    check(Number.isFinite(timeout) && timeout > 0, '探测超时必须为正数')
+    return Promise.all(listDrivers().map(async driver => {
+      const { id, label } = driver
+      const info = { id, label, efforts: [...efforts], models: [], available: false, version: '', diagnostic: '' }
+      const controller = new AbortController()
+      const options = { env, signal: controller.signal }
+      let timer
+      const expired = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error('超时'))
+        }, timeout)
+      })
+      try {
+        const status = await Promise.race([driver.probe(options), expired])
+        check(status && typeof status === 'object', '引擎探测结果无效')
+        info.version = typeof status.version === 'string' ? status.version : ''
+        if (!status.available) {
+          info.diagnostic = redactSecrets(String(status.diagnostic || '引擎不可用，请检查安装和登录状态'))
+          return info
+        }
+        info.available = true
+        const models = await Promise.race([driver.listModels(options), expired])
+        check(Array.isArray(models), '模型目录无效')
+        info.models = models
+      } catch (error) {
+        if (!controller.signal.aborted && !info.available) {
+          console.warn('[Agy Bot] 引擎探测异常', id, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+        }
+        if (info.available) {
+          info.models = [...driver.presets]
+          info.diagnostic = '引擎可用，模型目录读取失败，可使用默认模型或手动输入'
+        } else {
+          info.diagnostic = controller.signal.aborted ? '引擎探测超时，请检查网络连接' : '引擎不可用，请检查安装、登录和网络连接'
+        }
+      } finally {
+        clearTimeout(timer)
+      }
+      return info
+    }))
+  }
+
+  function findActiveByBot(botId) {
+    return [...active.values()].find(run => run.botId === botId)
+  }
+
+  function currentTurn(botId) {
+    const run = findActiveByBot(botId)
+    return run ? turnView(run) : undefined
+  }
+
+  function abortTurn(botIdOrRunId) {
+    const run = active.get(botIdOrRunId) ?? findActiveByBot(botIdOrRunId)
+    if (!run) return false
+    run.controller.abort()
+    return true
+  }
+
+  async function abortAll() {
+    const runs = [...active.values()]
+    for (const run of runs) run.controller.abort()
+    const settled = await Promise.allSettled(runs.map(run => run.completed))
+    for (const item of settled) {
+      if (item.status === 'rejected' && item.reason?.name !== 'AbortError') {
+        console.warn('[Agy Bot] 排空回合异常', redactSecrets(String(item.reason?.code ?? item.reason?.name ?? 'Error')))
+      }
+    }
+  }
+
+  // 同步占用分身并落盘，HTTP 可立即返回。调用方须消费或监听返回的 completed Promise。
+  function startTurn({
+    store, bot, prompt, cwd, permissionMode = bot.permissionMode,
+    additionalContext = '', userMessage: savedMessage,
+    onDelta = () => {}, onEvent = () => {}, signal, env = process.env
+  }) {
+    signal?.throwIfAborted()
+    check(!findActiveByBot(bot.id), '该分身正在回复，请先停止当前回合', 409)
+    const driver = getDriver(bot.engine)
+    check(driver, '尚未注册该执行引擎')
+    check(['read-only', 'workspace-write', 'full-access'].includes(permissionMode), '权限档位无效')
+    const model = bot.model === 'default' ? undefined : bot.model
+    const effort = bot.effort === 'default' ? undefined : bot.effort
+    check(!model || !/^-|[\r\n\0]/.test(model), '模型标识无效')
+    check(!effort || efforts.includes(effort), '思考档位无效')
+    cwd = workDir(store, bot, cwd)
+    const userMessage = savedMessage ?? store.addMessage(bot.id, prompt)
+    const controller = new AbortController()
+    const runId = 'run:' + randomUUID()
+    const run = {
+      runId, botId: bot.id, userMessage, controller,
+      text: '', activity: '思考中…', startedAt: Date.now(), hasText: false
+    }
+    active.set(runId, run)
+    const abort = () => controller.abort()
+    signal?.addEventListener('abort', abort, { once: true })
+    controller.signal.addEventListener('abort', () => {
+      try {
+        driver.abortTurn(runId)
+      } catch (error) {
+        console.warn('[Agy Bot] 驱动中止回调异常', driver.id, runId, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+      }
+    }, { once: true })
+    const event = (type, fields) => onEvent({ type, botId: bot.id, runId, ...fields })
+
+    async function execute() {
+      let status = 'completed'
+      try {
+        event('status', { status: 'running', userMessage, activity: run.activity, startedAt: run.startedAt })
+        const baseContext = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
+        const context = [baseContext, additionalContext].filter(Boolean).join('\n\n')
+        const input = internalMarker + '\n' + context + '\n\n## 用户消息\n' + userMessage.content
+        let masked = false
+        const result = await driver.runTurn({
+          runId, bot, model, effort, permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' },
+          context, input, prompt: userMessage.content,
+          engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal,
+          onActivity(label) {
+            if (controller.signal.aborted || !active.has(runId)) return
+            const clean = redactSecrets(String(label ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120)
+            if (!clean || clean === run.activity) return
+            run.activity = clean
+            event('activity', { activity: clean, startedAt: run.startedAt })
+          },
+          onDelta(chunk) {
+            if (controller.signal.aborted || !active.has(runId) || !chunk) return
+            if (!run.hasText) {
+              run.hasText = true
+              run.activity = '正在生成回复…'
+            }
+            // 凭据可能跨多个 delta。命中后停止展示后续原始片段，等完整回复脱敏后替换。
+            const window = masked ? '' : run.text.slice(-4096) + chunk
+            run.text += chunk
+            if (masked) return
+            masked = redactSecrets(window) !== window
+            const delta = masked ? '[REDACTED]' : chunk
+            onDelta(delta)
+            event('delta', { delta })
+          }
+        })
+        controller.signal.throwIfAborted()
+        const rawText = typeof result?.text === 'string' && result.text ? result.text : run.text
+        check(typeof rawText === 'string' && rawText.trim(), '引擎没有返回文本，请检查模型和登录状态')
+        const session = result?.engineSessionId
+        const engineSessionId = typeof session === 'string' && /^[\w][\w.:-]{0,255}$/.test(session) &&
+          session === redactSecrets(session) ? session : undefined
+        const message = store.saveReply(bot.id, rawText, { engine: driver.id, cwd, engineSessionId })
+        event('message', { message })
+        return { runId, userMessage, message, engineSessionId, text: message.content }
+      } catch (error) {
+        status = controller.signal.aborted ? 'aborted' : 'error'
+        if (status === 'error') event('error', { error: redactSecrets(String(error?.message || '执行失败')) })
+        throw error
+      } finally {
+        signal?.removeEventListener('abort', abort)
+        active.delete(runId)
+        event('done', { status })
+      }
+    }
+    run.completed = execute()
+    return Object.freeze({ runId, userMessage, completed: run.completed })
+  }
+
+  async function runTurn(options) {
+    return startTurn(options).completed
+  }
+
+  return Object.freeze({
+    registerDriver,
+    listDrivers,
+    getDriver,
+    probeEngines,
+    currentTurn,
+    abortTurn,
+    abortAll,
+    startTurn,
+    runTurn
+  })
 }

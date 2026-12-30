@@ -1,9 +1,10 @@
-import { check, string } from '../store/files.mjs'
+import { check, redactSecrets, string } from '../store/files.mjs'
 import { readTargetContext, validateTarget } from './targets.mjs'
-import { hopLimit, sendToTarget } from './relay.mjs'
+import { hopLimit } from './relay.mjs'
 
 export { listMentionTargets, readTargetContext } from './targets.mjs'
-export { sendToTarget } from './relay.mjs'
+export { sendToTarget, formatRelayPrompt } from './relay.mjs'
+export { createAgentApiHostSessionPort } from './host-session.mjs'
 
 function parseMentions(body, sourceBotId) {
   const targets = new Map()
@@ -32,47 +33,58 @@ function parseMentions(body, sourceBotId) {
 }
 
 // 只有显式选择传话的目标才接收正文。引用内容、模型回复和嵌套 @ 都不会自动转发。
-export async function postMessage({ store, bot, streams, env, body }) {
+export async function postMessage({
+  store, bot, env, brainDirs, body, startTurn, emit, relay
+}) {
   const targets = parseMentions(body, bot.id)
   if (!targets.length) {
-    if (body.stream === true) return streams.start(bot, body.content)
+    if (body.stream === true) return startTurn(bot, body.content)
     return { message: store.addMessage(bot.id, body.content) }
   }
   const references = []
   const deliveries = []
   for (const target of targets) {
     const { targetType, targetId, mode, relayMessage } = target
-    const relay = mode === 'relay' || relayMessage !== undefined
-    if (relay) deliveries.push({ targetType, targetId, message: string(relayMessage ?? body.content, true) })
-    else references.push(readTargetContext({ store, env, targetType, targetId }).context)
+    const isRelay = mode === 'relay' || relayMessage !== undefined
+    if (isRelay) deliveries.push({ targetType, targetId, message: string(relayMessage ?? body.content, true) })
+    else references.push(readTargetContext({ store, brainDirs, env, targetType, targetId }).context)
   }
   const turn = references.length
-    ? streams.start(bot, body.content, { additionalContext: references.join('\n\n') })
+    ? startTurn(bot, body.content, { additionalContext: references.join('\n\n') })
     : { userMessage: store.addMessage(bot.id, body.content) }
-  if (!turn.runId) streams.publish({ type: 'receipt', botId: bot.id, message: turn.userMessage })
+  if (!turn.runId) emit({ type: 'receipt', botId: bot.id, message: turn.userMessage })
   const settled = await Promise.allSettled(deliveries.map(async delivery => {
     const blocked = hopLimit(body.hopCount)
     if (blocked) return blocked
     let read
     try {
-      read = readTargetContext({ store, env, ...delivery })
+      read = readTargetContext({ store, brainDirs, env, ...delivery })
     } catch (error) {
       if (delivery.targetType !== 'session' || error.status !== 404) throw error
     }
-    const result = await sendToTarget({
-      ...delivery, sourceBotId: bot.id, hopCount: body.hopCount, store, env, engineGateway: streams
-    })
+    const result = await relay({ ...delivery, sourceBotId: bot.id, hopCount: body.hopCount })
     // 围栏文本只随回执返回给发起方，不转发给目标，也不复制进主线程。
     const hasContext = Boolean(read?.summary)
-    return { ...result, context: hasContext ? read.context : null,
-      reason: (hasContext ? '已读取目标上下文' : '暂无可读消息') + ' · ' + result.reason }
+    return {
+      ...result,
+      context: hasContext ? read.context : null,
+      reason: (hasContext ? '已读取目标上下文' : '暂无可读消息') + ' · ' + result.reason
+    }
   }))
   const receipts = settled.map((entry, index) => {
     const { targetType, targetId } = deliveries[index]
+    if (entry.status === 'rejected') {
+      console.warn('[Agy Bot] 跨会话传话投递失败', redactSecrets(JSON.stringify({
+        sourceBotId: bot.id,
+        targetType,
+        targetId,
+        code: entry.reason?.status ?? entry.reason?.code ?? entry.reason?.name ?? 'Error'
+      })))
+    }
     const result = entry.status === 'fulfilled' ? entry.value :
       { ok: false, status: 'delivery_failed', reason: '目标读取或投递失败，请核实目标与送达情况' }
     const message = store.addReceipt(bot.id, `@${targetType}:${targetId} · ${result.reason}`)
-    streams.publish({ type: 'receipt', botId: bot.id, message })
+    emit({ type: 'receipt', botId: bot.id, message })
     return { targetType, targetId, ...result }
   })
   const status = turn.status ?? (receipts.every(r => r.status === receipts[0].status) ? receipts[0].status : 'mixed')

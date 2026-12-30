@@ -4,7 +4,7 @@ const sandboxes = {
   'read-only': 'read-only', 'workspace-write': 'workspace-write', 'full-access': 'danger-full-access'
 }
 
-export const codexDriver = cliDriver({
+const codexSpec = {
   id: 'codex', label: 'Codex', fallback: '/Applications/Codex.app/Contents/Resources/codex',
   login: ['login', 'status'], models: ['debug', 'models', '--bundled'],
   // 较早的 CLI 可能没有随附的模型目录命令。
@@ -59,4 +59,8 @@ export const codexDriver = cliDriver({
         return { delta: data.delta?.text ?? data.delta ?? data.item?.delta }
     }
   }
-})
+}
+
+export function createCodexDriver() {
+  return cliDriver(codexSpec)
+}

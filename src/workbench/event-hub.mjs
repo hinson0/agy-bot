@@ -1,0 +1,97 @@
+import { check, redactSecrets } from '../store/files.mjs'
+
+/**
+ * 纯内存事件广播与重连快照中心，由 Workbench 内部私有持有。
+ * 完全与 HTTP/SSE 传输层解耦。
+ *
+ * 事件类型：status | activity | delta | message | receipt | routine | error | done。
+ */
+export function createEventHub({ store, engine }) {
+  const listeners = new Map()
+  const lastErrors = new Map()
+
+  function emit(event) {
+    check(event && typeof event === 'object', '事件对象无效')
+    if (event.type === 'status') lastErrors.delete(event.botId)
+    if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(String(event.error ?? '执行失败')))
+    const subscribers = listeners.get(event.botId)
+    if (!subscribers?.size) return
+    for (const entry of [...subscribers]) {
+      try {
+        entry.listener(event)
+      } catch (error) {
+        console.warn('[Agy Bot] 订阅事件派发异常', event.botId, event.type, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+      }
+    }
+  }
+
+  // 巡检未读更新需跨分身广播以刷新工作台侧边栏徽标；run 详情仅发送给对应分身的订阅者。
+  function notifyRoutine(botId, run) {
+    if (!listeners.size) return
+    const { unreadCount } = store.getBot(botId)
+    for (const [id, subscribers] of [...listeners]) {
+      const event = { type: 'routine', botId, unreadCount, run: id === botId ? run : undefined }
+      for (const entry of [...subscribers]) {
+        try {
+          entry.listener(event)
+        } catch (error) {
+          console.warn('[Agy Bot] 巡检通知派发异常', id, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+        }
+      }
+    }
+  }
+
+  function snapshot(botId) {
+    store.getBot(botId)
+    const run = engine.currentTurn(botId)
+    return {
+      botId,
+      status: run ? 'running' : 'idle',
+      runId: run?.runId,
+      userMessage: run?.userMessage,
+      partial: run?.partial ?? '',
+      activity: run?.activity,
+      startedAt: run?.startedAt,
+      messages: store.messages(botId),
+      lastError: lastErrors.get(botId)
+    }
+  }
+
+  function subscribe(botId, listener, { onClose } = {}) {
+    check(typeof listener === 'function', '订阅监听函数无效')
+    const current = snapshot(botId)
+    if (!listeners.has(botId)) listeners.set(botId, new Set())
+    const subscribers = listeners.get(botId)
+    const entry = { listener, onClose }
+    subscribers.add(entry)
+    let removed = false
+    function unsubscribe() {
+      if (removed) return
+      removed = true
+      subscribers.delete(entry)
+      if (!subscribers.size && listeners.get(botId) === subscribers) listeners.delete(botId)
+    }
+    return { snapshot: current, unsubscribe }
+  }
+
+  function closeBot(botId) {
+    lastErrors.delete(botId)
+    const subscribers = listeners.get(botId)
+    listeners.delete(botId)
+    if (!subscribers?.size) return
+    for (const entry of [...subscribers]) {
+      try {
+        entry.onClose?.()
+      } catch (error) {
+        console.warn('[Agy Bot] 关闭订阅回调异常', botId, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+      }
+    }
+  }
+
+  function close() {
+    for (const botId of [...listeners.keys()]) closeBot(botId)
+    lastErrors.clear()
+  }
+
+  return Object.freeze({ emit, notifyRoutine, snapshot, subscribe, closeBot, close })
+}

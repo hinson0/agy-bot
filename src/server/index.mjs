@@ -4,12 +4,12 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Store, getDataDir, redactSecrets } from '../store/index.mjs'
+import { getDataDir, redactSecrets } from '../store/index.mjs'
 import { check, exists, read, save } from '../store/files.mjs'
+import { getSyncRoot } from '../host-sync/sync.mjs'
+import { createWorkbench } from '../workbench/index.mjs'
 import { api } from './api.mjs'
-import { createStreams } from './streams.mjs'
-import { getSyncRoot, syncHost } from '../host-sync/sync.mjs'
-import { createScheduler } from '../scheduler/index.mjs'
+import { createSseAdapter } from './streams.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url)))
 const panel = new URL('../../sidecars/panel/public/', import.meta.url)
@@ -21,7 +21,10 @@ function preload(env = process.env) {
   const paths = [appData && join(appData, 'lib'), join(base, 'antigravity', 'lib'), join(base, 'config')].filter(Boolean)
   try {
     return readFileSync(require.resolve('sidecar_sdk/preload.js', { paths: [import.meta.dirname, ...paths] }))
-  } catch {
+  } catch (error) {
+    if (error?.code !== 'MODULE_NOT_FOUND') {
+      console.warn('[Agy Bot] 读取 sidecar preload 失败', redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+    }
     return ''
   }
 }
@@ -61,22 +64,21 @@ function authorize(req, url, { hostToken, localToken, csrf, session, requireRead
   check(validToken || validLocalToken || (validSession && (req.method === 'GET' || validCsrf)), '请重新打开工作台', 401)
 }
 
-export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(env), schedulerOptions } = {}) {
+export function createPanelServer(
+  env = process.env,
+  { syncRoot = getSyncRoot(env), brainDirs, ports, schedulerOptions, allowLoopbackWebhook, workbench: injected } = {}
+) {
+  if (injected) {
+    check(ports === undefined && schedulerOptions === undefined, '注入外部 workbench 时不能同时传 ports 或 schedulerOptions')
+  }
   const dataDir = getDataDir(env)
   const runtimePath = join(dataDir, 'runtime.json')
-  const store = new Store(dataDir)
-  const host = {
-    sync() {
-      this.status = syncHost({ store, syncRoot })
-      return this.status
-    }
-  }
-  host.sync()
-  const streams = createStreams(store, env)
-  const scheduler = createScheduler({
-    ...schedulerOptions, store, env, onEvent: streams.publish,
-    onUpdate: run => streams.notifyRoutine(run.botId, run)
+  // 外部注入的 workbench 由调用方自管 start/close 生命周期；本服务只管理自己创建的实例与本服务 SSE 连接。
+  const ownsWorkbench = !injected
+  const workbench = injected ?? createWorkbench({
+    dataDir, env, syncRoot, brainDirs, allowLoopbackWebhook, ports, schedulerOptions
   })
+  const sse = createSseAdapter(workbench)
   const auth = {
     hostToken: env.ANTIGRAVITY_SIDECAR_UI_TOKEN || randomToken(),
     localToken: randomToken(),
@@ -124,7 +126,7 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       }
       check(url.pathname.startsWith('/api/'), '页面不存在', 404)
       authorize(req, url, auth, cookieName)
-      const result = await api(req, url, { store, version, csrfToken: auth.csrf, env, streams, res, host, scheduler })
+      const result = await api(req, url, { workbench, sse, res, version, csrfToken: auth.csrf })
       if (!res.headersSent) send(200, 'application/json', result)
     } catch (error) {
       const status = error.status ?? (error instanceof SyntaxError || error instanceof URIError ? 400 : 500)
@@ -133,35 +135,45 @@ export function createPanelServer(env = process.env, { syncRoot = getSyncRoot(en
       send(status, 'application/json', { error: error.status ? error.message : status === 400 ? '请求格式错误' : '本地存储异常' })
     }
   })
+
   server.once('listening', () => {
-    scheduler.start()
+    if (ownsWorkbench) workbench.start()
     const addr = server.address()
     if (addr && typeof addr === 'object' && Number.isInteger(addr.port)) {
       try {
         save(runtimePath, JSON.stringify({ port: addr.port, token: auth.localToken, pid: process.pid }) + '\n')
-      } catch { /* 运行态端点写入失败不阻塞主服务 */ }
+      } catch (error) {
+        console.warn('[Agy Bot] 写入 runtime.json 失败', redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+      }
     }
   })
+
   const close = server.close.bind(server)
   server.close = callback => {
     try {
       if (exists(runtimePath) && JSON.parse(read(runtimePath))?.token === auth.localToken) {
         rmSync(runtimePath, { force: true })
       }
-    } catch { /* 忽略关闭清理异常 */ }
-    const drained = Promise.allSettled([scheduler.stop(), streams.close()])
-    return close(async error => {
-      try {
-        const results = await drained
-        error ??= results.find(item => item.status === 'rejected')?.reason
-      } finally {
-        try {
-          store.close()
-        } catch (failure) {
-          error ??= failure
+    } catch (error) {
+      console.warn('[Agy Bot] 清理 runtime.json 失败', redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+    }
+    const drained = (ownsWorkbench
+      ? workbench.close().then(() => undefined, error => error)
+      : Promise.resolve(undefined)
+    ).finally(() => {
+      sse.close()
+      server.closeIdleConnections?.()
+    })
+    return close(error => {
+      drained.then(drainError => {
+        const finalError = error && drainError
+          ? new AggregateError([error, drainError], '关闭工作台服务时发生多项异常')
+          : (error ?? drainError)
+        if (callback) return callback(finalError)
+        if (finalError) {
+          console.error('[Agy Bot] 关闭工作台服务异常', redactSecrets(String(finalError?.code ?? finalError?.name ?? 'Error')))
         }
-        callback?.(error)
-      }
+      })
     })
   }
   return server

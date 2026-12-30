@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { currentTurn, runBotTurn, workDir } from '../engines/index.mjs'
+import { workDir } from '../engines/index.mjs'
 import { check, redactSecrets } from '../store/files.mjs'
 import { parseCron } from './cron.mjs'
 import { validatePlan, webhookURL } from './config.mjs'
@@ -9,10 +9,24 @@ import { claimMinute, keyFor, listRuns, recordRun } from './history.mjs'
 export { parseCron }
 
 export function createScheduler({
-  store, env = process.env, nowFn = Date.now, runTurnFn = runBotTurn, execFileFn,
-  fetchFn = globalThis.fetch, onEvent = () => {}, onUpdate = () => {}
+  store, engine, env = process.env, routineIo = {},
+  nowFn, runTurnFn, execFileFn, fetchFn,
+  onEvent = () => {}, onUpdate = () => {}
 }) {
-  const now = () => new Date(nowFn())
+  const clock = routineIo.now ?? nowFn ?? Date.now
+  const precheckExec = routineIo.execFile ?? execFileFn
+  const webhookFetch = routineIo.fetch ?? fetchFn ?? globalThis.fetch
+  check(typeof clock === 'function', 'RoutineIoPort.now 必须为函数')
+  check(precheckExec === undefined || typeof precheckExec === 'function', 'RoutineIoPort.execFile 必须为函数')
+  check(typeof webhookFetch === 'function', 'RoutineIoPort.fetch 必须为函数')
+  check(typeof runTurnFn === 'function' || typeof engine?.runTurn === 'function', '调度器缺少执行引擎')
+  const runTurn = runTurnFn ?? (opts => engine.runTurn(opts))
+  const now = () => {
+    const value = clock()
+    const date = value instanceof Date ? value : new Date(value)
+    check(Number.isFinite(date.getTime()), 'RoutineIoPort.now 返回了无效时间')
+    return date
+  }
   const jobs = new Map()
   const webhooks = new Map()
   const controller = new AbortController()
@@ -29,7 +43,7 @@ export function createScheduler({
     let result = 'success'
     let detail
     try {
-      const response = await bounded(abort => fetchFn(webhookURL(url, store.webhookOptions), {
+      const response = await bounded(abort => webhookFetch(webhookURL(url, store.webhookOptions), {
         method: 'POST', redirect: 'error', signal: abort,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       }), signal, 10000)
@@ -57,7 +71,7 @@ export function createScheduler({
     onUpdate(run)
     if (webhook) {
       const sending = postWebhook(plan.webhookUrl, run, bot.name, plan.name)
-        .catch(() => console.warn('[Agy Bot] 无法更新 Webhook 记录', run.id))
+        .catch(error => console.warn('[Agy Bot] 无法更新 Webhook 记录', run.id, redactSecrets(String(error?.code ?? error?.name ?? 'Error'))))
       webhooks.set(sending, bot.id)
       sending.finally(() => webhooks.delete(sending))
     }
@@ -76,12 +90,12 @@ export function createScheduler({
       const previousHash = store.db.prepare('SELECT value FROM meta WHERE key=?')
         .get(keyFor(bot.id, plan.id, 'hash'))?.value
       const pre = skipPrecheck ? { trigger: true } : await runPrecheck({
-        precheck: plan.precheck, cwd, env, signal, execFileFn, previousHash
+        precheck: plan.precheck, cwd, env, signal, execFileFn: precheckExec, previousHash
       })
       signal.throwIfAborted()
       if (pre.failed) return done('failed', pre.summary)
       if (!pre.trigger) return done('skipped_precheck', pre.summary)
-      if (currentTurn(bot.id, store)) return done('skipped_busy', '分身正在处理另一回合')
+      if (engine?.currentTurn(bot.id)) return done('skipped_busy', '分身正在处理另一回合')
       stage = '读取专属技能'
       const skill = plan.skill ? store.skillDoc(bot.id, plan.skill) : ''
       const prompt = [
@@ -91,7 +105,7 @@ export function createScheduler({
           pre.summary.split('\n').map(line => '> ' + line).join('\n')
       ].filter(Boolean).join('\n\n')
       stage = '引擎执行'
-      const reply = await runTurnFn({
+      const reply = await runTurn({
         store, bot, prompt, cwd, env, signal, onEvent, additionalContext: redactSecrets(skill)
       })
       signal.throwIfAborted()
@@ -104,7 +118,8 @@ export function createScheduler({
       }
       hash = pre.hash
     } catch (error) {
-      if (signal.aborted || error.name === 'AbortError' && stage === '引擎执行') return done('cancelled', '巡检已停止')
+      if (signal.aborted || error?.name === 'AbortError' && stage === '引擎执行') return done('cancelled', '巡检已停止')
+      console.warn('[Agy Bot] 巡检执行失败', bot.id, plan.id, stage, redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
       return done('failed', stage + '失败，请检查配置、权限和超时设置')
     }
     // 仅在回复归档成功后提交哈希，异常后下一次仍可重试。
@@ -189,5 +204,5 @@ export function createScheduler({
       [...jobs.keys()].some(key => key.startsWith('routine:' + botId + ':job:'))
   }
 
-  return { start, stop, tick, runNow, history, busy }
+  return Object.freeze({ start, stop, tick, runNow, history, busy })
 }

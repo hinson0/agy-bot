@@ -1,90 +1,88 @@
-import { startBotTurn, currentTurn, abortBotTurn } from '../engines/index.mjs'
-import { redactSecrets } from '../store/index.mjs'
-import { check } from '../store/files.mjs'
+import { redactSecrets } from '../store/files.mjs'
 
-function send(res, event) {
+function writeFrame(res, event, onFailure) {
   if (res.destroyed || res.writableEnded) return
-  if (res.writableLength > 1024 * 1024) return res.destroy()
-  res.write(event ? 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n' : ': keep-alive\n\n')
+  if (res.writableLength > 1024 * 1024) {
+    onFailure()
+    res.destroy()
+    return
+  }
+  try {
+    res.write(event ? 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n' : ': keep-alive\n\n')
+  } catch (error) {
+    console.warn('[Agy Bot] SSE 帧写入失败', redactSecrets(String(error?.code ?? error?.name ?? 'Error')))
+    onFailure()
+    if (!res.destroyed) res.destroy()
+  }
 }
 
-export function createStreams(store, env) {
-  const listeners = new Map()
-  const runs = new Set()
-  const lastErrors = new Map()
-  let closing = false
+/**
+ * 薄 SSE 传输适配器：只依赖 Workbench.subscribe，
+ * 负责响应头、同步重连快照帧、事件编码、15 秒保活心跳、1MB 背压断流与连接清理。
+ */
+export function createSseAdapter(workbench) {
+  const connections = new Set()
 
-  function publish(event) {
-    if (event.type === 'status') lastErrors.delete(event.botId)
-    if (event.type === 'error') lastErrors.set(event.botId, redactSecrets(event.error))
-    for (const res of listeners.get(event.botId) ?? []) send(res, event)
-  }
+  function subscribe(botId, res) {
+    let heartbeat
+    let cleaned = false
+    let unsubscribe = () => {}
 
-  function notifyRoutine(botId, run) {
-    const { unreadCount } = store.getBot(botId)
-    for (const [id, clients] of listeners) {
-      const event = { type: 'routine', botId, unreadCount, run: id === botId ? run : undefined }
-      for (const res of clients) send(res, event)
-    }
-  }
-
-  function subscribe(id, res) {
-    check(!closing, '工作台正在关闭', 503)
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive'
-    })
-    if (!listeners.has(id)) listeners.set(id, new Set())
-    const clients = listeners.get(id)
-    clients.add(res)
-    const heartbeat = setInterval(() => send(res), 15000)
     function cleanup() {
+      if (cleaned) return
+      cleaned = true
       clearInterval(heartbeat)
-      clients.delete(res)
-      if (!clients.size && listeners.get(id) === clients) listeners.delete(id)
+      connections.delete(closeConnection)
+      unsubscribe()
     }
-    res.once('close', cleanup)
-    res.on('error', cleanup)
-    const run = currentTurn(id, store)
-    // 断线重连或切回分身时，以服务端状态恢复输出，不重复启动回合。
-    send(res, {
-      type: 'status', botId: id, status: run ? 'running' : 'idle', runId: run?.runId,
-      userMessage: run?.userMessage, partial: redactSecrets(run?.text ?? ''),
-      activity: run ? redactSecrets(run.activity || '思考中…') : undefined,
-      startedAt: run?.startedAt, messages: store.messages(id),
-      error: lastErrors.get(id)
+
+    function closeConnection() {
+      cleanup()
+      if (!res.destroyed && !res.writableEnded) res.end()
+    }
+
+    // 先向 Workbench 注册订阅再发响应头，确保 404/503 在发头前抛错返回标准 JSON。
+    const sub = workbench.subscribe(botId, event => writeFrame(res, event, cleanup), {
+      onClose: closeConnection
     })
-  }
+    unsubscribe = sub.unsubscribe
+    connections.add(closeConnection)
 
-  function runBotTurn({ bot, prompt, additionalContext, userMessage }) {
-    check(!closing, '工作台正在关闭', 503)
-    const run = startBotTurn({ store, bot, prompt, additionalContext, userMessage, env, onEvent: publish })
-    runs.add(run)
-    run.completed.catch(error => {
-      if (error.name === 'AbortError') return
-      console.warn('[Agy Bot] 异步回合失败', bot.id, run.runId, redactSecrets(String(error.code ?? error.name)),
-        redactSecrets(error.diagnostic || '').replace(/[\r\n]+/g, ' '))
-    }).finally(() => runs.delete(run))
-    return run
-  }
+    try {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Accel-Buffering': 'no',
+        Connection: 'keep-alive'
+      })
+      heartbeat = setInterval(() => writeFrame(res, undefined, cleanup), 15000)
+      heartbeat.unref?.()
+      res.once('close', cleanup)
+      res.on('error', cleanup)
 
-  function start(bot, prompt, options) {
-    const run = runBotTurn({ bot, prompt, ...options })
-    return { userMessage: run.userMessage, runId: run.runId, status: 'running' }
-  }
-
-  function closeBot(id) {
-    lastErrors.delete(id)
-    for (const res of listeners.get(id) ?? []) res.end()
-    listeners.delete(id)
+      const { snapshot } = sub
+      // 断线重连或切回分身时，以服务端状态恢复输出，不重复启动回合。
+      writeFrame(res, {
+        type: 'status',
+        botId,
+        status: snapshot.status,
+        runId: snapshot.runId,
+        userMessage: snapshot.userMessage,
+        partial: snapshot.partial,
+        activity: snapshot.activity,
+        startedAt: snapshot.startedAt,
+        messages: snapshot.messages,
+        error: snapshot.lastError
+      }, cleanup)
+    } catch (error) {
+      cleanup()
+      throw error
+    }
   }
 
   function close() {
-    closing = true
-    for (const id of listeners.keys()) closeBot(id)
-    for (const run of runs) abortBotTurn(run.runId)
-    return Promise.allSettled([...runs].map(run => run.completed))
+    for (const closeConnection of [...connections]) closeConnection()
   }
 
-  return { subscribe, start, runBotTurn, publish, notifyRoutine, closeBot, close }
+  return Object.freeze({ subscribe, close })
 }

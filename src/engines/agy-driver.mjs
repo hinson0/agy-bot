@@ -77,7 +77,7 @@ function summarizeAgyStep(step, session) {
   return { session }
 }
 
-export const agyDriver = cliDriver({
+const agySpec = {
   id: 'agy', label: 'Antigravity', fallback: join(homedir(), '.local', 'bin', 'agy'),
   login: ['login', '--status'], plainText: true,
   // agy models 可能等待在线目录，首屏使用正交基础模型族，允许手填其他模型。
@@ -115,4 +115,8 @@ export const agyDriver = cliDriver({
     }
     return { session, delta: delta ?? (!type || type === 'assistant' || type === 'delta' ? data.text : undefined) }
   }
-})
+}
+
+export function createAgyDriver() {
+  return cliDriver(agySpec)
+}
