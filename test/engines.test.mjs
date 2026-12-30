@@ -497,6 +497,23 @@ send({ type: 'turn.completed' })
       env: { CODEX_BIN: codexStub }, onEvent: event => { if (event.type === 'activity') codexEvents.push(event.activity) }
     })
     assert.ok(codexEvents.includes('正在执行命令：npm test'))
+
+    const multiStepStub = join(dir, 'agy-multi.mjs')
+    writeFileSync(multiStepStub, `#!/usr/bin/env node
+const send = data => console.log(JSON.stringify(data))
+send({ event: 'init', conversation_id: 's-multi' })
+send({ event: 'step_update', step_update: { step_index: 2, step_type: 'agent_response', text_delta: '先查一下。' } })
+send({ event: 'step_update', step_update: { step_index: 3, step_type: 'tool', tool_name: 'search_web', tool_info: { parameters: { query: 'test' } } } })
+send({ event: 'step_update', step_update: { step_index: 5, step_type: 'agent_response', text_delta: '最终正文' } })
+send({ event: 'result', result: { status: 'SUCCESS', response: '最终正文' } })
+`, { mode: 0o700 })
+    const deltas = []
+    const multiResult = await runBotTurn({
+      store, bot: { ...store.getBot('ci-bot'), engine: 'agy', defaultCwd: dir }, prompt: '整理早报',
+      env: { AGY_BIN: multiStepStub }, onDelta: chunk => deltas.push(chunk)
+    })
+    assert.equal(deltas.join(''), '先查一下。\n\n最终正文')
+    assert.equal(multiResult.text, '最终正文')
   } finally {
     store.close()
     rmSync(dir, { recursive: true, force: true })

@@ -317,11 +317,247 @@ on($('#runtime'), 'change', async ({ target }) => {
   await patchRuntime(patch)
 })
 
+function safeExternalUrl(raw) {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : ''
+  } catch {
+    return ''
+  }
+}
+
+const inlinePattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(https?:\/\/[^\s<>()]+)/g
+
+function appendInline(parent, text) {
+  const source = String(text ?? '')
+  let cursor = 0
+  inlinePattern.lastIndex = 0
+  let match
+  while ((match = inlinePattern.exec(source))) {
+    if (match.index > cursor) parent.append(document.createTextNode(source.slice(cursor, match.index)))
+    const [full, code, linkLabel, linkHref, bold, strike, italic, bareUrl] = match
+    if (code !== undefined) {
+      const node = element('code', code)
+      node.className = 'md-code-inline'
+      parent.append(node)
+    } else if (linkLabel !== undefined) {
+      const href = safeExternalUrl(linkHref)
+      if (href) {
+        const anchor = element('a')
+        anchor.className = 'md-link'
+        anchor.href = href
+        anchor.target = '_blank'
+        anchor.rel = 'noopener noreferrer'
+        appendInline(anchor, linkLabel)
+        parent.append(anchor)
+      } else {
+        parent.append(document.createTextNode(full))
+      }
+    } else if (bold !== undefined) {
+      const strong = element('strong')
+      appendInline(strong, bold)
+      parent.append(strong)
+    } else if (strike !== undefined) {
+      const del = element('del')
+      appendInline(del, strike)
+      parent.append(del)
+    } else if (italic !== undefined) {
+      const em = element('em')
+      appendInline(em, italic)
+      parent.append(em)
+    } else if (bareUrl !== undefined) {
+      const tailMatch = /[.,;:!?，。；：！？]+$/.exec(bareUrl)
+      const tail = tailMatch ? tailMatch[0] : ''
+      const clean = tail ? bareUrl.slice(0, -tail.length) : bareUrl
+      const href = safeExternalUrl(clean)
+      if (href) {
+        const anchor = element('a', clean)
+        anchor.className = 'md-link'
+        anchor.href = href
+        anchor.target = '_blank'
+        anchor.rel = 'noopener noreferrer'
+        parent.append(anchor)
+      } else {
+        parent.append(document.createTextNode(clean))
+      }
+      if (tail) parent.append(document.createTextNode(tail))
+    }
+    cursor = match.index + full.length
+  }
+  if (cursor < source.length) parent.append(document.createTextNode(source.slice(cursor)))
+}
+
+function splitTableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
+}
+
+const tableSepPattern = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/
+const fencePattern = /^```([\w.+-]*)\s*$/
+const hrPattern = /^(?:---|\*\*\*|___)\s*$/
+const headingPattern = /^(#{1,4})\s+(.+)$/
+const quotePattern = /^>\s?(.*)$/
+const listPattern = /^\s*([-*•]|\d+\.)\s+(.+)$/
+
+function renderMarkdown(container, raw) {
+  container.replaceChildren()
+  const lines = String(raw ?? '').replace(/\r\n?/g, '\n').split('\n')
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) { i++; continue }
+
+    const fence = fencePattern.exec(line)
+    if (fence) {
+      const lang = fence[1] || 'text'
+      const body = []
+      i++
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++])
+      if (i < lines.length) i++
+      const codeText = body.join('\n')
+      const block = element('section')
+      block.className = 'md-codeblock'
+      const head = element('header')
+      head.className = 'md-codehead'
+      const langLabel = element('span', lang)
+      const copy = element('button', '复制')
+      copy.type = 'button'
+      copy.className = 'md-copy'
+      copy.onclick = () => {
+        navigator.clipboard?.writeText(codeText).then(() => {
+          copy.textContent = '已复制'
+          setTimeout(() => { copy.textContent = '复制' }, 1500)
+        }).catch(() => notify('复制失败'))
+      }
+      head.append(langLabel, copy)
+      const pre = element('pre')
+      pre.append(element('code', codeText))
+      block.append(head, pre)
+      container.append(block)
+      continue
+    }
+
+    if (hrPattern.test(line)) {
+      const hr = element('hr')
+      hr.className = 'md-hr'
+      container.append(hr)
+      i++
+      continue
+    }
+
+    const heading = headingPattern.exec(line)
+    if (heading) {
+      const level = heading[1].length
+      const tag = level <= 2 ? 'h3' : level === 3 ? 'h4' : 'h5'
+      const node = element(tag)
+      node.className = 'md-h md-h' + level
+      appendInline(node, heading[2].trim())
+      container.append(node)
+      i++
+      continue
+    }
+
+    if (line.includes('|') && i + 1 < lines.length && tableSepPattern.test(lines[i + 1])) {
+      const headers = splitTableCells(line)
+      const aligns = splitTableCells(lines[i + 1]).map(cell => {
+        if (cell.startsWith(':') && cell.endsWith(':')) return 'center'
+        if (cell.endsWith(':')) return 'right'
+        return 'left'
+      })
+      i += 2
+      const wrap = element('section')
+      wrap.className = 'md-table-wrap'
+      const table = element('table')
+      table.className = 'md-table'
+      const thead = element('thead')
+      const headRow = element('tr')
+      headers.forEach((cell, idx) => {
+        const th = element('th')
+        th.style.textAlign = aligns[idx] || 'left'
+        appendInline(th, cell)
+        headRow.append(th)
+      })
+      thead.append(headRow)
+      const tbody = element('tbody')
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        const cells = splitTableCells(lines[i++])
+        const tr = element('tr')
+        for (let idx = 0; idx < headers.length; idx++) {
+          const td = element('td')
+          td.style.textAlign = aligns[idx] || 'left'
+          appendInline(td, cells[idx] ?? '')
+          tr.append(td)
+        }
+        tbody.append(tr)
+      }
+      table.append(thead, tbody)
+      wrap.append(table)
+      container.append(wrap)
+      continue
+    }
+
+    if (quotePattern.test(line)) {
+      const quote = element('blockquote')
+      quote.className = 'md-quote'
+      const parts = []
+      while (i < lines.length && quotePattern.test(lines[i])) parts.push(quotePattern.exec(lines[i++])[1])
+      parts.forEach((part, idx) => {
+        if (idx) quote.append(element('br'))
+        appendInline(quote, part)
+      })
+      container.append(quote)
+      continue
+    }
+
+    const listMatch = listPattern.exec(line)
+    if (listMatch) {
+      const ordered = /^\d+\.$/.test(listMatch[1])
+      const list = element(ordered ? 'ol' : 'ul')
+      list.className = 'md-list'
+      if (ordered) list.start = parseInt(listMatch[1], 10)
+      while (i < lines.length) {
+        const m = listPattern.exec(lines[i])
+        if (!m || /^\d+\.$/.test(m[1]) !== ordered) break
+        const li = element('li')
+        li.className = 'md-li'
+        appendInline(li, m[2])
+        list.append(li)
+        i++
+      }
+      container.append(list)
+      continue
+    }
+
+    const p = element('p')
+    p.className = 'md-p'
+    const para = []
+    while (i < lines.length) {
+      const cur = lines[i]
+      if (!cur.trim() || fencePattern.test(cur) || hrPattern.test(cur) || headingPattern.test(cur) ||
+        quotePattern.test(cur) || listPattern.test(cur) ||
+        (cur.includes('|') && i + 1 < lines.length && tableSepPattern.test(lines[i + 1]))) break
+      para.push(cur)
+      i++
+    }
+    para.forEach((part, idx) => {
+      if (idx) p.append(element('br'))
+      appendInline(p, part)
+    })
+    container.append(p)
+  }
+}
+
 function appendMessage(message) {
   $('#empty').hidden = true
   const item = element('article')
   item.className = message.role
-  item.append(element('div', message.content))
+  if (message.role === 'assistant') {
+    const box = element('div')
+    box.className = 'md-body'
+    renderMarkdown(box, message.content)
+    item.append(box)
+  } else {
+    item.append(element('div', message.content))
+  }
   if (message.createdAt) item.append(element('time', new Date(message.createdAt).toLocaleString()))
   $('#messages').append(item)
   $('#history').scrollTop = $('#history').scrollHeight
@@ -393,6 +629,8 @@ function connectStream() {
   let draftStep
   let draftElapsed
   let draftBody
+  let draftRaw = ''
+  let draftFrame = 0
   let draftStartedAt = 0
   let elapsedTimer
   function stopElapsed() {
@@ -405,6 +643,11 @@ function connectStream() {
   }
   function clearDraft() {
     stopElapsed()
+    if (draftFrame) {
+      cancelAnimationFrame(draftFrame)
+      draftFrame = 0
+    }
+    draftRaw = ''
     draft?.remove()
     draft = draftStep = draftElapsed = draftBody = undefined
   }
@@ -426,9 +669,11 @@ function connectStream() {
     draftElapsed = element('small', '0s')
     draftElapsed.className = 'elapsed'
     thinking.append(pulse, draftStep, draftElapsed)
-    draftBody = element('p', partial || '')
-    draftBody.className = 'reply-body'
-    draftBody.hidden = !partial
+    draftBody = element('section')
+    draftBody.className = 'reply-body md-body'
+    draftRaw = partial || ''
+    draftBody.hidden = !draftRaw
+    if (draftRaw) renderMarkdown(draftBody, draftRaw)
     bubble.append(thinking, draftBody)
     item.append(bubble)
     $('#messages').append(item)
@@ -505,10 +750,17 @@ function connectStream() {
       case 'delta':
         if (!draftBody || typeof data.delta !== 'string') return
         draftBody.hidden = false
-        draftBody.append(document.createTextNode(data.delta))
+        draftRaw += data.delta
+        if (!draftFrame) {
+          draftFrame = requestAnimationFrame(() => {
+            draftFrame = 0
+            if (!draftBody) return
+            renderMarkdown(draftBody, draftRaw)
+            $('#history').scrollTop = $('#history').scrollHeight
+          })
+        }
         if (draftStep) draftStep.textContent = '正在生成回复…'
         progress('正在生成回复…')
-        $('#history').scrollTop = $('#history').scrollHeight
         break
       case 'message':
         if (typeof data.message?.content !== 'string') return

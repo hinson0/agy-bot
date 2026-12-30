@@ -63,6 +63,8 @@ test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t 
     if (path === '/app.js') {
       assert.doesNotMatch(body, /innerHTML/)
       assert.ok(body.includes('dataset.theme'))
+      assert.ok(body.includes('renderMarkdown'))
+      assert.ok(body.includes('md-table'))
     }
     if (path === '/app.css') {
       assert.ok(body.includes('--ab-muted'))

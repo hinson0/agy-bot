@@ -34,7 +34,9 @@ function cleanParam(value, limit = 42) {
 function summarizeAgyStep(step, session) {
   const stepType = step?.step_type
   if (stepType === 'agent_response' || stepType === 'planner_response') {
-    if (typeof step.text_delta === 'string' && step.text_delta) return { session, delta: step.text_delta }
+    if (typeof step.text_delta === 'string' && step.text_delta) {
+      return { session, delta: step.text_delta, stepIndex: step.step_index }
+    }
     return { session, activity: '思考中…' }
   }
   if (stepType === 'tool') {
@@ -106,7 +108,8 @@ export const agyDriver = cliDriver({
     }
     const delta = data.delta?.text ?? data.delta ?? data.text_delta
     const final = typeof result === 'string' ? result : result.response ?? (type === 'result' ? result.text : undefined)
-    if (final !== undefined) return { session, final }
+    const authoritative = type === 'result' && typeof result?.response === 'string' && Boolean(result.response.trim())
+    if (final !== undefined) return { session, final, authoritative }
     if (type === 'assistant' && Array.isArray(data.message?.content)) {
       return { session, item: data.message.content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('') }
     }

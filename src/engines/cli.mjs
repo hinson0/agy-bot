@@ -154,6 +154,8 @@ async function stream(spec, ctx) {
   const { args, input } = spec.command(ctx)
   let text = ''
   let pending = ''
+  let lastStepIndex
+  let authoritativeFinal
   let engineSessionId = ctx.engineSessionId
   function emit(chunk) {
     if (typeof chunk !== 'string' || !chunk) return
@@ -177,6 +179,10 @@ async function stream(spec, ctx) {
     }
     if (typeof event.session === 'string' && event.session) engineSessionId = event.session
     if (typeof event.delta === 'string') {
+      if (event.stepIndex !== undefined && lastStepIndex !== undefined && event.stepIndex !== lastStepIndex && text && !text.endsWith('\n')) {
+        emit('\n\n')
+      }
+      if (event.stepIndex !== undefined) lastStepIndex = event.stepIndex
       pending += event.delta
       emit(event.delta)
     }
@@ -184,9 +190,12 @@ async function stream(spec, ctx) {
       emit(event.item.startsWith(pending) ? event.item.slice(pending.length) : '')
       pending = ''
     }
-    if (typeof event.final === 'string' && event.final.startsWith(text)) emit(event.final.slice(text.length))
+    if (typeof event.final === 'string') {
+      if (event.final.startsWith(text)) emit(event.final.slice(text.length))
+      else if (event.authoritative && event.final.trim()) authoritativeFinal = event.final
+    }
   })
-  return { text, engineSessionId }
+  return { text: authoritativeFinal ?? text, engineSessionId }
 }
 
 export function cliDriver(spec) {
