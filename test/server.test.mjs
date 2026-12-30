@@ -51,17 +51,25 @@ async function session(request, path = '/') {
 
 test('两个入口及静态资源禁用缓存，宿主令牌不回显', async t => {
   const { request, auth } = await fixture(t)
-  for (const path of ['/', '/sidebar', '/app.js', '/app.css', '/assets/logo.svg']) {
+  for (const path of ['/', '/sidebar', '/mascots.js', '/app.js', '/app.css', '/assets/logo.svg']) {
     const page = await request(path, 'GET', undefined, {})
     assert.equal(page.status, 200)
     assert.equal(page.headers.get('cache-control'), 'no-store, max-age=0')
     const body = await page.text()
     if (path === '/' || path === '/sidebar') {
-      for (const file of ['/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
+      for (const file of ['/mascots.js', '/app.js', '/app.css', '/assets/logo.svg']) assert.ok(body.includes(file + '?v=0.1.0'))
       assert.ok(!body.includes(auth['X-Sidecar-Token']))
+    }
+    if (path === '/mascots.js') {
+      assert.ok(body.startsWith('window.AGY_BOT_MASCOTS = '))
+      const payload = JSON.parse(body.slice('window.AGY_BOT_MASCOTS = '.length).replace(/;\s*$/, ''))
+      assert.equal(payload.mascots.length, 100)
+      assert.equal(new Set(payload.mascots.map(item => item.id)).size, 100)
     }
     if (path === '/app.js') {
       assert.doesNotMatch(body, /innerHTML/)
+      assert.doesNotMatch(body, /inlinePattern\.lastIndex/)
+      assert.match(body, /new RegExp\(INLINE_PATTERN_SOURCE,\s*'g'\)/)
       assert.ok(body.includes('dataset.theme'))
       assert.ok(body.includes('renderMarkdown'))
       assert.ok(body.includes('md-table'))
@@ -238,7 +246,7 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
   const { runInNewContext } = await import('node:vm')
   const source = readFileSync(new URL('../sidecars/panel/public/app.js', import.meta.url), 'utf8')
   const start = source.indexOf('function safeExternalUrl(')
-  const end = source.indexOf('function appendMessage(')
+  const end = source.indexOf('function formatTime(')
   assert.ok(start > 0 && end > start, '未找到 renderMarkdown 源码区段')
 
   let nodeCount = 0
@@ -254,7 +262,12 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
   const sandbox = {
     URL,
     document: { createTextNode: text => makeNode('#text', text) },
-    element: (tag, text = '') => makeNode(tag, text),
+    el: (tag, attrs = {}, ...children) => {
+      const node = makeNode(tag, attrs?.text ?? '')
+      node.append(...children)
+      return node
+    },
+    svgIcon: name => makeNode('svg', name),
     navigator: {},
     setTimeout,
     notify: () => {}
@@ -263,7 +276,7 @@ test('前端 renderMarkdown 递归解析粗体、链接、删除线与斜体不�
 
   const samples = [
     '距离上一份早报一个小时，**又有 3 条新合并的技术更新**，参考 [**官方公告**](https://example.com/a) 和 ~~旧方案~~ 与 *斜体*。',
-    '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~'
+    '| 栏目 | 说明 |\n| --- | --- |\n| **重点** | 查看 [文档](https://example.com/b) 和 `code` |\n\n> **引用** 中的 *嵌套* 内容\n\n- **列表项一**\n- ~~删除项~~\n\n```js\nconst ok = true\n```'
   ]
   for (const md of samples) {
     nodeCount = 0

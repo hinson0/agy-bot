@@ -8,6 +8,7 @@ import { getDataDir, redactSecrets } from '../store/index.mjs'
 import { check, exists, read, save } from '../store/files.mjs'
 import { getSyncRoot } from '../host-sync/sync.mjs'
 import { createWorkbench } from '../workbench/index.mjs'
+import { MASCOTS_SCRIPT } from '../mascots.mjs'
 import { api } from './api.mjs'
 import { createSseAdapter } from './streams.mjs'
 
@@ -91,6 +92,7 @@ export function createPanelServer(
     .replaceAll('{{version}}', version).replace('{{csrf}}', auth.csrf)
     .replace('{{sdk}}', sdk ? `<script src="/preload.js?v=${version}"></script>` : '')
   const assets = new Map([
+    ['/mascots.js', ['text/javascript', MASCOTS_SCRIPT]],
     ['/app.js', ['text/javascript', readFileSync(new URL('app.js', panel))]],
     ['/app.css', ['text/css', readFileSync(new URL('app.css', panel))]],
     ['/assets/logo.svg', ['image/svg+xml', readFileSync(new URL('../../assets/logo.svg', import.meta.url))]],

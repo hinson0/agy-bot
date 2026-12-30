@@ -1,41 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { redactSecrets, slug } from '../store/files.mjs'
+import { MASCOT_IDS, MASCOT_SET, mascotSvgShapes } from '../mascots.mjs'
 
 export const companionMarker = '<!-- agy-bot:companion -->'
 
 const PALETTE = ['#38bdf8', '#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#94a3b8']
-const MASCOTS = ['visor', 'radar', 'owl', 'prism', 'core', 'bolt']
-const MASCOT_SVG = {
-  visor: [
-    '<rect x="5.5" y="8" width="13" height="8.5" rx="3.5" stroke="currentColor" stroke-width="1.7"/>',
-    '<rect x="8.8" y="10.9" width="2" height="2.8" rx="1" fill="currentColor"/>',
-    '<rect x="13.2" y="10.9" width="2" height="2.8" rx="1" fill="currentColor"/>',
-    '<path d="M12 5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
-  ],
-  radar: [
-    '<circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="1.5" opacity="0.58"/>',
-    '<circle cx="12" cy="12" r="3.4" stroke="currentColor" stroke-width="1.5"/>',
-    '<path d="M12 12 17.5 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-    '<circle cx="12" cy="12" r="1.4" fill="currentColor"/>'
-  ],
-  owl: [
-    '<path d="M6.8 9.5a5.2 5.2 0 0 1 10.4 0v5.3a3 3 0 0 1-3 3H9.8a3 3 0 0 1-3-3V9.5Z" stroke="currentColor" stroke-width="1.6"/>',
-    '<circle cx="9.7" cy="11.3" r="1.5" fill="currentColor"/>',
-    '<circle cx="14.3" cy="11.3" r="1.5" fill="currentColor"/>',
-    '<path d="m10.8 14.3 1.2 1.1 1.2-1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
-  ],
-  prism: [
-    '<path d="M12 5 18.8 17.5H5.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
-    '<path d="M12 5v12.5" stroke="currentColor" stroke-width="1.3" opacity="0.62"/>'
-  ],
-  core: [
-    '<circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="1.4" opacity="0.55"/>',
-    '<path d="M12 5.5 13.8 10.2 18.5 12 13.8 13.8 12 18.5 10.2 13.8 5.5 12 10.2 10.2Z" fill="currentColor"/>'
-  ],
-  bolt: [
-    '<path d="M13.2 4.5 6.8 13h4.5l-.8 6.5 6.7-8.5h-4.6l.6-6.5Z" fill="currentColor"/>'
-  ]
-}
 
 function hashId(value) {
   let hash = 0
@@ -105,10 +74,10 @@ export function ruleFileNames(bots) {
 
 export function companionLogoSvg(bot) {
   const idx = hashId(bot?.id || bot?.name)
-  const mascot = MASCOTS.includes(bot?.mascot) ? bot.mascot : MASCOTS[idx % MASCOTS.length]
+  const mascot = MASCOT_SET.has(bot?.mascot) ? bot.mascot : MASCOT_IDS[idx % MASCOT_IDS.length]
   const color = /^#[0-9a-fA-F]{6}$/.test(bot?.color || '') ? bot.color.toLowerCase() : PALETTE[idx % PALETTE.length]
   const title = escapeXml(Array.from(redactSecrets(String(bot?.name ?? 'Agy Bot')).replace(/[\s\p{Cc}]+/gu, ' ').trim()).slice(0, 48).join(''))
-  const shapes = MASCOT_SVG[mascot] || MASCOT_SVG.visor
+  const shapes = mascotSvgShapes(mascot)
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 24 24" fill="none">',
     '  ' + companionMarker,
