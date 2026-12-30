@@ -1,0 +1,11 @@
+{
+  "agy-bot": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/pre-invocation.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

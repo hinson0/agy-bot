@@ -1,0 +1,10 @@
+{
+  "name": "agy-bot",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "validate": "agy plugin validate . --strict"
+  }
+}

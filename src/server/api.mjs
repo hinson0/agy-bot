@@ -1,0 +1,105 @@
+import { check, string } from '../store/files.mjs'
+
+async function jsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    check(size <= 1024 * 1024, '内容超过 1 MB', 413)
+    chunks.push(chunk)
+  }
+  if (!size) return {}
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  check(body && typeof body === 'object' && !Array.isArray(body), '请提供 JSON 对象')
+  return body
+}
+
+/**
+ * 薄 HTTP 路由层：仅做 JSON 请求体解包、参数校验与路由分发，
+ * 统一委派给 Workbench（常规接口返回载荷由 server 序列化，GET /stream 交由 SSE 适配器接管）。
+ */
+export async function api(req, url, { workbench, sse, res, version, csrfToken }) {
+  const method = req.method
+  const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await jsonBody(req) : {}
+  const route = method + ' ' + url.pathname
+  switch (route) {
+    case 'GET /api/health': return { ok: true, version, sync: workbench.getSyncStatus() }
+    case 'POST /api/sync-host': return workbench.syncHost()
+    case 'GET /api/engines': return { engines: await workbench.probeEngines() }
+    case 'GET /api/outbox': return { outbox: workbench.listOutbox() }
+    case 'GET /api/targets': return workbench.listMentionTargets({
+      currentBotId: url.searchParams.get('currentBotId'),
+      query: url.searchParams.get('q') ?? ''
+    })
+    case 'POST /api/targets/read': return workbench.readTargetContext({
+      targetType: body.targetType,
+      targetId: body.targetId,
+      maxTurns: body.maxTurns,
+      maxChars: body.maxChars
+    })
+    case 'POST /api/targets/send': return workbench.sendToTarget({
+      sourceBotId: body.sourceBotId,
+      targetType: body.targetType,
+      targetId: body.targetId,
+      message: body.message,
+      title: body.title,
+      hopCount: body.hopCount
+    })
+    case 'GET /api/bootstrap': return { version, ...workbench.bootstrap(), csrfToken }
+    case 'GET /api/user-profile': return { userProfile: workbench.userProfile() }
+    case 'PUT /api/user-profile': return { userProfile: workbench.userProfile(string(body.userProfile ?? body.content)) }
+    case 'GET /api/bots': return { bots: workbench.listBots() }
+    case 'POST /api/bots': return workbench.createBot(body)
+  }
+
+  const outbox = /^\/api\/outbox\/([^/]+)$/.exec(url.pathname)
+  if (method === 'DELETE' && outbox) {
+    return workbench.deleteOutbox(decodeURIComponent(outbox[1]))
+  }
+
+  const match = /^\/api\/bots\/([^/]+)(\/.*)?$/.exec(url.pathname)
+  check(match, '接口不存在', 404)
+  const [, encoded, suffix = ''] = match
+  const id = decodeURIComponent(encoded)
+  workbench.getBot(id)
+
+  const routine = /^\/schedules\/([^/]+)\/(run|runs)$/.exec(suffix)
+  if (routine) {
+    const scheduleId = decodeURIComponent(routine[1])
+    if (method === 'POST' && routine[2] === 'run') {
+      return { run: await workbench.runScheduleNow(id, scheduleId, { skipPrecheck: body.skipPrecheck }) }
+    }
+    if (method === 'GET' && routine[2] === 'runs') {
+      return { runs: workbench.scheduleHistory(id, scheduleId, Number(url.searchParams.get('limit') ?? 20)) }
+    }
+  }
+
+  switch (method + ' ' + suffix) {
+    case 'GET ': return workbench.getBotDetail(id)
+    case 'PATCH ': return workbench.updateBot(id, body)
+    case 'DELETE ': return workbench.deleteBot(id)
+    case 'PUT /soul': return workbench.updateSoul(id, body.soul ?? body.content)
+    case 'PUT /memory-doc': return workbench.updateMemoryDoc(id, body.memoryDoc ?? body.content)
+    case 'GET /memories': return { memories: workbench.listMemories(id, url.searchParams.get('q') ?? '') }
+    case 'POST /memories': return { memory: workbench.addMemory(id, body.content) }
+    case 'GET /skills': return workbench.listSkills(id)
+    case 'POST /skills': return { skill: workbench.createSkill(id, body) }
+    case 'PUT /skills/mounted': return workbench.mountSkills(id, body.mountedSkills)
+    case 'GET /schedules': return workbench.schedules(id)
+    case 'PUT /schedules': {
+      check(Array.isArray(body.schedules), '请提供定时巡检列表')
+      return workbench.schedules(id, body.schedules)
+    }
+    case 'GET /messages': return { messages: workbench.listMessages(id) }
+    case 'GET /stream': return sse.subscribe(id, res)
+    case 'POST /messages': return workbench.postMessage(id, body)
+    case 'POST /abort': return workbench.abortTurn(id, body.runId)
+    case 'POST /mark-read': return workbench.markRead(id)
+  }
+
+  const memory = /^\/memories\/([^/]+)$/.exec(suffix)
+  if (method === 'DELETE' && memory) {
+    return workbench.deleteMemory(id, decodeURIComponent(memory[1]))
+  }
+  check(false, '接口不存在', 404)
+}

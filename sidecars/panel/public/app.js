@@ -1,0 +1,1275 @@
+'use strict'
+
+const $ = selector => document.querySelector(selector)
+const all = selector => document.querySelectorAll(selector)
+const colorSchemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
+
+function syncTheme() {
+  const root = document.documentElement
+  const hostBg = getComputedStyle(root).getPropertyValue('--background')?.trim() || ''
+  if (hostBg) {
+    const probe = document.createElement('span')
+    probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background)'
+    root.append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    const nums = (color.match(/[\d.]+/g) || []).map(Number)
+    if (nums.length >= 3) {
+      const scale = color.startsWith('color(') ? 1 : 255
+      const [r, g, b] = nums.slice(0, 3).map(v => v / scale)
+      const theme = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5 ? 'dark' : 'light'
+      if (root.dataset.theme !== theme) root.dataset.theme = theme
+      return
+    }
+  }
+  const fallback = colorSchemeQuery?.matches ? 'dark' : 'light'
+  if (root.dataset.theme !== fallback) root.dataset.theme = fallback
+}
+
+syncTheme()
+if (typeof MutationObserver === 'function') {
+  new MutationObserver(syncTheme).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['style']
+  })
+}
+colorSchemeQuery?.addEventListener?.('change', syncTheme)
+const element = (tag, text = '') => {
+  const node = document.createElement(tag)
+  node.textContent = text
+  return node
+}
+const csrf = $('meta[name=agy-bot-csrf]').content
+const rawSearch = typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__
+  ? (window.__ANTIGRAVITY_SIDECAR_SEARCH__.startsWith('?') ? window.__ANTIGRAVITY_SIDECAR_SEARCH__ : '?' + window.__ANTIGRAVITY_SIDECAR_SEARCH__)
+  : location.search
+const token = window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token || new URLSearchParams(rawSearch).get('token')
+if (token && location.protocol === 'http:') {
+  const url = new URL(location.href)
+  url.searchParams.delete('token')
+  history.replaceState(history.state, '', url)
+}
+const permissions = { 'read-only': '只读', 'workspace-write': '工作区可写', 'full-access': '完全访问' }
+const output = $('output')
+let toastTimer
+let state
+let bot
+let generation = 0
+let engines
+let engineError = ''
+let source
+let running
+let saving = false
+let connected = false
+
+function notify(text) {
+  clearTimeout(toastTimer)
+  const container = $('dialog[open]') || document.body
+  container.append(output)
+  output.textContent = text
+  output.hidden = false
+  toastTimer = setTimeout(() => { output.hidden = true }, 2800)
+}
+
+function requestApi(path, method = 'GET', data, signal) {
+  const headers = { 'X-Agy-Bot-Csrf': csrf, 'Content-Type': 'application/json' }
+  if (token) headers['X-Sidecar-Token'] = token
+  const request = window.sidecar?.fetch || window.fetch.bind(window)
+  return request('/api' + path, {
+    method, headers, credentials: 'same-origin', body: JSON.stringify(data), signal
+  })
+}
+
+async function api(path, method, data) {
+  const response = await requestApi(path, method, data)
+  let result
+  try { result = await response.json() } catch {
+    throw new Error('工作台返回了无效响应（HTTP ' + response.status + '）')
+  }
+  if (!response.ok) throw Object.assign(new Error(result?.error || '请求失败（HTTP ' + response.status + '）'), { status: response.status })
+  const sync = path === '/sync-host' ? result : result?.sync
+  if (sync) {
+    const warning = $('#syncWarning')
+    warning.hidden = sync.ok
+    warning.textContent = sync.ok ? '' : '宿主同步失败。' + (sync.errors?.[0] || '请检查插件目录权限。')
+    if (!sync.ok) notify(warning.textContent)
+  }
+  return result
+}
+
+function on(node, event, action) {
+  node.addEventListener(event, async e => {
+    if (event === 'submit') e.preventDefault()
+    if (node.dataset.busy) return
+    const submit = event === 'submit' || event === 'click'
+    if (submit) node.dataset.busy = 'true'
+    try {
+      await action(e)
+    } catch (error) {
+      notify(error.message)
+    } finally {
+      delete node.dataset.busy
+    }
+  })
+}
+
+function submit(selector, action) {
+  const form = $(selector)
+  on(form, 'submit', () => action(Object.fromEntries(new FormData(form)), form))
+}
+
+function field(parent, title, name, value = '', type = 'text', required = false) {
+  const label = element('label', title)
+  const input = element(type === 'textarea' ? 'textarea' : 'input')
+  input.name = name
+  input.required = required
+  if (type === 'textarea') input.rows = 7
+  else input.type = type
+  if (type === 'checkbox') {
+    input.checked = Boolean(value)
+    label.className = 'inline'
+    label.prepend(input)
+  } else {
+    input.value = value
+    label.append(input)
+  }
+  parent.append(label)
+  return input
+}
+
+let saveEditor
+function edit(title, render, save) {
+  $('#editorTitle').textContent = title
+  $('#fields').replaceChildren()
+  render($('#fields'))
+  saveEditor = save
+  $('#editor').showModal()
+}
+submit('#editor form', async data => {
+  await saveEditor(data)
+  $('#editor').close()
+  notify('已保存')
+})
+for (const button of all('.cancel')) button.onclick = () => button.closest('dialog').close()
+
+const confirmBox = $('#confirm')
+const consent = $('#confirm input')
+let destroy
+function confirmDelete(title, warning, action) {
+  destroy = action
+  $('#confirmTitle').textContent = title
+  $('#warning').textContent = warning
+  consent.checked = false
+  $('#destroy').disabled = true
+  confirmBox.showModal()
+  $('#confirm .cancel').focus()
+}
+consent.onchange = () => { $('#destroy').disabled = !consent.checked }
+on($('#destroy'), 'click', async () => {
+  if (!consent.checked) return
+  await destroy()
+  confirmBox.close()
+  notify('已删除')
+})
+
+function drawer(open) {
+  $('#drawer').classList.toggle('open', open)
+  $('#shade').hidden = !open
+  $('main').inert = open
+  if (open) $('#close').focus()
+  else $('#open').focus()
+}
+$('#open').onclick = () => drawer(true)
+$('#shade').onclick = $('#close').onclick = () => drawer(false)
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('dialog[open]') && !$('#shade').hidden) drawer(false)
+})
+matchMedia('(width < 900px)').onchange = () => drawer(false)
+
+for (const button of all('#tabs button')) {
+  button.onclick = () => {
+    for (const tab of all('#tabs button')) {
+      tab.setAttribute('aria-pressed', tab === button)
+      $('#' + tab.dataset.tab).hidden = tab !== button
+    }
+  }
+}
+
+for (const button of all('.new')) {
+  button.onclick = () => edit('新建常驻分身', parent => {
+    field(parent, '名称', 'name', '', 'text', true)
+    field(parent, '标识（可选，留空自动生成）', 'botId')
+    const role = field(parent, '职责简介（可选，显示在列表副标题）', 'role')
+    role.placeholder = '例如：每日汇总 AI 新闻 / 检查构建与测试结果'
+    const engineLabel = element('label', '执行引擎')
+    const select = element('select')
+    select.name = 'engine'
+    const list = engines?.length ? engines : [{ id: 'agy', label: 'Antigravity' }, { id: 'codex', label: 'Codex' }]
+    for (const item of list) select.add(new Option(item.label + ' (' + item.id + ')', item.id, false, item.id === 'agy'))
+    engineLabel.append(select)
+    parent.append(engineLabel)
+    const soul = field(parent, '人设与禁区（可选）', 'soul', '', 'textarea')
+    soul.rows = 3
+    soul.placeholder = '沟通风格、工作步骤和禁止执行的操作，也可稍后在右侧修改'
+    parent.append(element('small', '初始权限为只读，可在分身设置中更改。'))
+  }, async ({ botId, ...data }) => {
+    const created = await api('/bots', 'POST', { ...data, id: botId || undefined })
+    await load(created.bot.id)
+  })
+}
+
+for (const button of all('.profile')) {
+  on(button, 'click', async () => {
+    const profile = await api('/user-profile')
+    edit('全局用户档案', parent => {
+      field(parent, '所有分身共享的背景和偏好', 'userProfile', profile.userProfile, 'textarea')
+    }, data => api('/user-profile', 'PUT', data))
+  })
+}
+
+function renderContacts() {
+  $('#contacts').replaceChildren()
+  $('#picker').replaceChildren()
+  for (const item of state.bots) {
+    const button = element('button')
+    button.setAttribute('aria-current', item.id === bot?.id)
+    const avatar = element('span', Array.from(item.name)[0])
+    avatar.className = 'avatar'
+    const info = element('span')
+    info.append(element('b', item.name), element('small', item.role || item.engine))
+    button.append(avatar, info)
+    if (item.unreadCount) {
+      const dot = element('span')
+      dot.className = 'dot'
+      dot.title = item.unreadCount + ' 条未读'
+      button.append(dot)
+    }
+    on(button, 'click', () => selectBot(item))
+    $('#contacts').append(button)
+    $('#picker').add(new Option(item.name + (item.unreadCount ? ' · 未读' : ''), item.id, false, item.id === bot?.id))
+  }
+  if (!bot) $('#picker').add(new Option('Agy Bot'))
+  $('#current').textContent = bot?.name || 'Agy Bot'
+  $('#unread').hidden = !bot?.unreadCount
+  $('#unread').textContent = (bot?.unreadCount || 0) + ' 条未读'
+  $('#otherUnread').hidden = !state.bots.some(item => item !== bot && item.unreadCount)
+  renderRuntime()
+}
+on($('#picker'), 'change', () => selectBot(state.bots.find(item => item.id === $('#picker').value)))
+
+function botApi(path, method, data) {
+  return api('/bots/' + bot.id + path, method, data)
+}
+
+function controls() {
+  $('#send').hidden = !bot || Boolean(running)
+  $('#send').disabled = !connected || saving || Boolean(running)
+  $('#stop').hidden = !running
+  $('#runtime').disabled = saving
+}
+
+function options(name, entries, value) {
+  const select = $('#runtime select[name=' + name + ']')
+  const choices = new Map(entries)
+  if (!choices.has(value)) choices.set(value, value)
+  select.replaceChildren()
+  for (const [id, label] of choices) select.add(new Option(label, id, false, id === value))
+  select.title = select.selectedOptions[0].text
+}
+
+function renderRuntime() {
+  $('#runtime').hidden = !bot
+  $('#diagnostic').textContent = ''
+  if (!bot) return
+  const driver = engines?.find(item => item.id === bot.engine)
+  options('engine', (engines || []).map(item => [item.id, item.label]), bot.engine)
+  options('model', [['default', '默认'], ...(driver?.models || []).map(id => [id, id]), ['', '手动输入…']], bot.model || 'default')
+  options('effort', [['default', '默认'], ...(driver?.efforts || []).map(id => [id, id])], bot.effort || 'default')
+  options('permissionMode', Object.entries(permissions), bot.permissionMode)
+  if (engineError || driver?.diagnostic || engines && !driver?.available) {
+    $('#diagnostic').textContent = engineError || driver?.diagnostic || '未检测到该引擎，请切换或检查安装。'
+  }
+  controls()
+}
+
+async function patchRuntime(data) {
+  const active = bot
+  saving = true
+  controls()
+  try {
+    const updated = await botApi('', 'PATCH', data)
+    Object.assign(active, updated.bot)
+  } finally {
+    saving = false
+    renderContacts()
+  }
+}
+
+on($('#runtime'), 'change', async ({ target }) => {
+  const { name, value } = target
+  if (name === 'model' && !value) {
+    renderRuntime()
+    return edit('指定模型', parent => {
+      field(parent, '本机引擎支持的模型 ID', 'model', '', 'text', true)
+    }, patchRuntime)
+  }
+  const patch = { [name]: value }
+  if (name === 'engine') Object.assign(patch, { model: 'default', effort: 'default' })
+  await patchRuntime(patch)
+})
+
+function safeExternalUrl(raw) {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : ''
+  } catch {
+    return ''
+  }
+}
+
+const inlinePattern = /`([^`\n]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(https?:\/\/[^\s<>()]+)/g
+
+function appendInline(parent, text) {
+  const source = String(text ?? '')
+  let cursor = 0
+  inlinePattern.lastIndex = 0
+  let match
+  while ((match = inlinePattern.exec(source))) {
+    if (match.index > cursor) parent.append(document.createTextNode(source.slice(cursor, match.index)))
+    const [full, code, linkLabel, linkHref, bold, strike, italic, bareUrl] = match
+    if (code !== undefined) {
+      const node = element('code', code)
+      node.className = 'md-code-inline'
+      parent.append(node)
+    } else if (linkLabel !== undefined) {
+      const href = safeExternalUrl(linkHref)
+      if (href) {
+        const anchor = element('a')
+        anchor.className = 'md-link'
+        anchor.href = href
+        anchor.target = '_blank'
+        anchor.rel = 'noopener noreferrer'
+        appendInline(anchor, linkLabel)
+        parent.append(anchor)
+      } else {
+        parent.append(document.createTextNode(full))
+      }
+    } else if (bold !== undefined) {
+      const strong = element('strong')
+      appendInline(strong, bold)
+      parent.append(strong)
+    } else if (strike !== undefined) {
+      const del = element('del')
+      appendInline(del, strike)
+      parent.append(del)
+    } else if (italic !== undefined) {
+      const em = element('em')
+      appendInline(em, italic)
+      parent.append(em)
+    } else if (bareUrl !== undefined) {
+      const tailMatch = /[.,;:!?，。；：！？]+$/.exec(bareUrl)
+      const tail = tailMatch ? tailMatch[0] : ''
+      const clean = tail ? bareUrl.slice(0, -tail.length) : bareUrl
+      const href = safeExternalUrl(clean)
+      if (href) {
+        const anchor = element('a', clean)
+        anchor.className = 'md-link'
+        anchor.href = href
+        anchor.target = '_blank'
+        anchor.rel = 'noopener noreferrer'
+        parent.append(anchor)
+      } else {
+        parent.append(document.createTextNode(clean))
+      }
+      if (tail) parent.append(document.createTextNode(tail))
+    }
+    cursor = match.index + full.length
+  }
+  if (cursor < source.length) parent.append(document.createTextNode(source.slice(cursor)))
+}
+
+function splitTableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
+}
+
+const tableSepPattern = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/
+const fencePattern = /^```([\w.+-]*)\s*$/
+const hrPattern = /^(?:---|\*\*\*|___)\s*$/
+const headingPattern = /^(#{1,4})\s+(.+)$/
+const quotePattern = /^>\s?(.*)$/
+const listPattern = /^\s*([-*•]|\d+\.)\s+(.+)$/
+
+function renderMarkdown(container, raw) {
+  container.replaceChildren()
+  const lines = String(raw ?? '').replace(/\r\n?/g, '\n').split('\n')
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) { i++; continue }
+
+    const fence = fencePattern.exec(line)
+    if (fence) {
+      const lang = fence[1] || 'text'
+      const body = []
+      i++
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++])
+      if (i < lines.length) i++
+      const codeText = body.join('\n')
+      const block = element('section')
+      block.className = 'md-codeblock'
+      const head = element('header')
+      head.className = 'md-codehead'
+      const langLabel = element('span', lang)
+      const copy = element('button', '复制')
+      copy.type = 'button'
+      copy.className = 'md-copy'
+      copy.onclick = () => {
+        navigator.clipboard?.writeText(codeText).then(() => {
+          copy.textContent = '已复制'
+          setTimeout(() => { copy.textContent = '复制' }, 1500)
+        }).catch(() => notify('复制失败'))
+      }
+      head.append(langLabel, copy)
+      const pre = element('pre')
+      pre.append(element('code', codeText))
+      block.append(head, pre)
+      container.append(block)
+      continue
+    }
+
+    if (hrPattern.test(line)) {
+      const hr = element('hr')
+      hr.className = 'md-hr'
+      container.append(hr)
+      i++
+      continue
+    }
+
+    const heading = headingPattern.exec(line)
+    if (heading) {
+      const level = heading[1].length
+      const tag = level <= 2 ? 'h3' : level === 3 ? 'h4' : 'h5'
+      const node = element(tag)
+      node.className = 'md-h md-h' + level
+      appendInline(node, heading[2].trim())
+      container.append(node)
+      i++
+      continue
+    }
+
+    if (line.includes('|') && i + 1 < lines.length && tableSepPattern.test(lines[i + 1])) {
+      const headers = splitTableCells(line)
+      const aligns = splitTableCells(lines[i + 1]).map(cell => {
+        if (cell.startsWith(':') && cell.endsWith(':')) return 'center'
+        if (cell.endsWith(':')) return 'right'
+        return 'left'
+      })
+      i += 2
+      const wrap = element('section')
+      wrap.className = 'md-table-wrap'
+      const table = element('table')
+      table.className = 'md-table'
+      const thead = element('thead')
+      const headRow = element('tr')
+      headers.forEach((cell, idx) => {
+        const th = element('th')
+        th.style.textAlign = aligns[idx] || 'left'
+        appendInline(th, cell)
+        headRow.append(th)
+      })
+      thead.append(headRow)
+      const tbody = element('tbody')
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        const cells = splitTableCells(lines[i++])
+        const tr = element('tr')
+        for (let idx = 0; idx < headers.length; idx++) {
+          const td = element('td')
+          td.style.textAlign = aligns[idx] || 'left'
+          appendInline(td, cells[idx] ?? '')
+          tr.append(td)
+        }
+        tbody.append(tr)
+      }
+      table.append(thead, tbody)
+      wrap.append(table)
+      container.append(wrap)
+      continue
+    }
+
+    if (quotePattern.test(line)) {
+      const quote = element('blockquote')
+      quote.className = 'md-quote'
+      const parts = []
+      while (i < lines.length && quotePattern.test(lines[i])) parts.push(quotePattern.exec(lines[i++])[1])
+      parts.forEach((part, idx) => {
+        if (idx) quote.append(element('br'))
+        appendInline(quote, part)
+      })
+      container.append(quote)
+      continue
+    }
+
+    const listMatch = listPattern.exec(line)
+    if (listMatch) {
+      const ordered = /^\d+\.$/.test(listMatch[1])
+      const list = element(ordered ? 'ol' : 'ul')
+      list.className = 'md-list'
+      if (ordered) list.start = parseInt(listMatch[1], 10)
+      while (i < lines.length) {
+        const m = listPattern.exec(lines[i])
+        if (!m || /^\d+\.$/.test(m[1]) !== ordered) break
+        const li = element('li')
+        li.className = 'md-li'
+        appendInline(li, m[2])
+        list.append(li)
+        i++
+      }
+      container.append(list)
+      continue
+    }
+
+    const p = element('p')
+    p.className = 'md-p'
+    const para = []
+    while (i < lines.length) {
+      const cur = lines[i]
+      if (!cur.trim() || fencePattern.test(cur) || hrPattern.test(cur) || headingPattern.test(cur) ||
+        quotePattern.test(cur) || listPattern.test(cur) ||
+        (cur.includes('|') && i + 1 < lines.length && tableSepPattern.test(lines[i + 1]))) break
+      para.push(cur)
+      i++
+    }
+    para.forEach((part, idx) => {
+      if (idx) p.append(element('br'))
+      appendInline(p, part)
+    })
+    container.append(p)
+  }
+}
+
+function appendMessage(message) {
+  $('#empty').hidden = true
+  const item = element('article')
+  item.className = message.role
+  if (message.role === 'assistant') {
+    const box = element('div')
+    box.className = 'md-body'
+    renderMarkdown(box, message.content)
+    item.append(box)
+  } else {
+    item.append(element('div', message.content))
+  }
+  if (message.createdAt) item.append(element('time', new Date(message.createdAt).toLocaleString()))
+  $('#messages').append(item)
+  $('#history').scrollTop = $('#history').scrollHeight
+  return item
+}
+
+function renderMessages(messages) {
+  $('#messages').replaceChildren()
+  $('#empty').hidden = Boolean(messages.length)
+  $('#empty h1').textContent = bot?.name || '创建第一个分身'
+  $('#empty p').textContent = bot?.role || (bot ? '从一条消息开始对话' : '每个分身都有独立的人设和私有记忆')
+  for (const message of messages) appendMessage(message)
+}
+
+function progress(text, failed = false) {
+  $('#progress').textContent = text
+  $('#progress').classList.toggle('failed', failed)
+}
+
+// 第三方 iframe 可能拒收会话 Cookie。EventSource 不能附加宿主请求头，
+// 此时通过 SDK 读取同一条 SSE 流，令牌始终不进入 URL。
+async function readHostStream(path, signal, receive) {
+  const response = await requestApi(path, 'GET', undefined, signal)
+  if (!response.ok || !response.body) throw Object.assign(new Error('连接失败'), { status: response.status })
+  let buffer = ''
+  let type = ''
+  let lines = []
+  function line(value) {
+    if (!value) {
+      if (lines.length) receive({ type: type || 'message', data: lines.join('\n') })
+      type = ''
+      lines = []
+      return
+    }
+    if (value.startsWith(':')) return
+    const colon = value.indexOf(':')
+    const field = colon === -1 ? value : value.slice(0, colon)
+    const body = colon === -1 ? '' : value.slice(colon + 1).replace(/^ /, '')
+    if (field === 'event') type = body
+    if (field === 'data') lines.push(body)
+  }
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk
+    let end
+    while ((end = buffer.search(/[\r\n]/)) !== -1) {
+      if (buffer[end] === '\r' && end === buffer.length - 1) break
+      line(buffer.slice(0, end))
+      buffer = buffer.slice(end + (buffer.startsWith('\r\n', end) ? 2 : 1))
+    }
+  }
+  if (buffer.endsWith('\r')) line(buffer.slice(0, -1))
+}
+
+function connectStream() {
+  source?.close()
+  running = undefined
+  connected = false
+  controls()
+  if (!bot) return
+  progress('正在连接…')
+  const path = '/bots/' + bot.id + '/stream'
+  const controller = new AbortController()
+  const { signal } = controller
+  let events
+  let timer
+  let delay = 500
+  let connectedAt
+  let draft
+  let draftStep
+  let draftElapsed
+  let draftBody
+  let draftRaw = ''
+  let draftFrame = 0
+  let draftStartedAt = 0
+  let elapsedTimer
+  function stopElapsed() {
+    clearInterval(elapsedTimer)
+    elapsedTimer = undefined
+  }
+  function tickElapsed() {
+    if (!draftElapsed) return
+    draftElapsed.textContent = Math.max(0, Math.floor((Date.now() - draftStartedAt) / 1000)) + 's'
+  }
+  function clearDraft() {
+    stopElapsed()
+    if (draftFrame) {
+      cancelAnimationFrame(draftFrame)
+      draftFrame = 0
+    }
+    draftRaw = ''
+    draft?.remove()
+    draft = draftStep = draftElapsed = draftBody = undefined
+  }
+  function createDraft(partial, activity, startedAt) {
+    clearDraft()
+    $('#empty').hidden = true
+    draftStartedAt = Number.isFinite(startedAt) ? startedAt : Date.now()
+    const item = element('article')
+    item.className = 'assistant streaming'
+    const bubble = element('div')
+    const thinking = element('span')
+    thinking.className = 'thinking'
+    thinking.setAttribute('role', 'status')
+    const pulse = element('i')
+    pulse.className = 'pulse'
+    pulse.setAttribute('aria-hidden', 'true')
+    draftStep = element('span', activity || (partial ? '正在生成回复…' : '思考中…'))
+    draftStep.className = 'step'
+    draftElapsed = element('small', '0s')
+    draftElapsed.className = 'elapsed'
+    thinking.append(pulse, draftStep, draftElapsed)
+    draftBody = element('section')
+    draftBody.className = 'reply-body md-body'
+    draftRaw = partial || ''
+    draftBody.hidden = !draftRaw
+    if (draftRaw) renderMarkdown(draftBody, draftRaw)
+    bubble.append(thinking, draftBody)
+    item.append(bubble)
+    $('#messages').append(item)
+    $('#history').scrollTop = $('#history').scrollHeight
+    draft = item
+    tickElapsed()
+    elapsedTimer = setInterval(tickElapsed, 1000)
+  }
+  const stream = { close() { clearTimeout(timer); stopElapsed(); events?.close(); controller.abort() } }
+  source = stream
+  function reconnect(error) {
+    if (signal.aborted || source !== stream) return
+    stopElapsed()
+    connected = false
+    controls()
+    if ([401, 403].includes(error?.status)) {
+      progress('连接未获授权，请重新打开工作台', true)
+      return
+    }
+    progress('连接中断，正在重连…', true)
+    clearTimeout(timer)
+    if (connectedAt && Date.now() - connectedAt >= 15000) delay = 500
+    connectedAt = undefined
+    timer = setTimeout(openHostStream, delay)
+    delay = Math.min(delay * 2, 15000)
+  }
+  function openHostStream() {
+    if (signal.aborted) return
+    readHostStream(path, signal, receive).then(() => reconnect(), reconnect)
+  }
+  function receive(event) {
+    if (source !== stream || signal.aborted) return
+    if (event.type === 'error' && event.data === undefined) {
+      events?.close()
+      reconnect(event)
+      return
+    }
+    if (!event.data) return
+    let data
+    try { data = JSON.parse(event.data) } catch { return }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return
+    if (event.type === 'routine') {
+      const item = state.bots.find(item => item.id === data.botId)
+      if (item) item.unreadCount = data.unreadCount
+      if (data.run && data.botId === bot.id) showRun(data.run)
+      renderContacts()
+      return
+    }
+    if (event.type === 'receipt') return data.message && appendMessage(data.message)
+    if (event.type !== 'status' && running !== data.runId) return
+    switch (event.type) {
+      case 'status':
+        connectedAt ??= Date.now()
+        connected = true
+        running = data.runId
+        if (Array.isArray(data.messages)) renderMessages(data.messages)
+        else if (data.userMessage) appendMessage(data.userMessage)
+        if (running) {
+          const label = data.activity || (data.partial ? '正在生成回复…' : '思考中…')
+          createDraft(data.partial || '', label, data.startedAt || Date.now())
+          progress(label)
+        } else {
+          clearDraft()
+          if (data.error) progress(data.error, true)
+          else progress('Enter 发送，Shift + Enter 换行')
+        }
+        break
+      case 'activity': {
+        const label = typeof data.activity === 'string' && data.activity ? data.activity : '思考中…'
+        if (draftStep) draftStep.textContent = label
+        progress(label)
+        break
+      }
+      case 'delta':
+        if (!draftBody || typeof data.delta !== 'string') return
+        draftBody.hidden = false
+        draftRaw += data.delta
+        if (!draftFrame) {
+          draftFrame = requestAnimationFrame(() => {
+            draftFrame = 0
+            if (!draftBody) return
+            renderMarkdown(draftBody, draftRaw)
+            $('#history').scrollTop = $('#history').scrollHeight
+          })
+        }
+        if (draftStep) draftStep.textContent = '正在生成回复…'
+        progress('正在生成回复…')
+        break
+      case 'message':
+        if (typeof data.message?.content !== 'string') return
+        clearDraft()
+        appendMessage(data.message)
+        break
+      case 'error':
+        progress(data.error, true)
+        break
+      case 'done':
+        clearDraft()
+        running = undefined
+        if (data.status !== 'error') progress(data.status === 'aborted' ? '已停止' : '回复完成')
+        break
+    }
+    controls()
+  }
+  if (token || window.sidecar?.fetch) return openHostStream()
+  events = new EventSource('/api' + path)
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
+}
+
+async function load(id) {
+  const run = ++generation
+  const next = await api('/bootstrap')
+  if (run !== generation) return
+  state = next
+  await selectBot(state.bots.find(item => item.id === id) || state.bots[0])
+}
+
+async function selectBot(item) {
+  const run = ++generation
+  const base = item && '/bots/' + item.id
+  const results = item ? await Promise.all(['', '/messages', '/memories', '/skills', '/schedules']
+    .map(path => api(base + path))) : []
+  if (run !== generation) return
+  bot = item
+  $('#settings').hidden = $('#composer').hidden = !bot
+  $('#first').hidden = Boolean(bot)
+  $('#composer').reset()
+  resetMentions()
+  renderContacts()
+  connectStream()
+  if (!bot) return renderMessages([])
+  const [detail, chat, notes, catalog, plans] = results
+  Object.assign(bot, detail.bot)
+  $('#soul textarea').value = detail.soul
+  for (const input of $('#config').elements) if (input.name) input.value = bot[input.name]
+  $('#query').value = ''
+  $('#note').reset()
+  $('#skill').reset()
+  renderPlans(plans)
+  renderMessages(chat.messages)
+  renderMemories(notes.memories)
+  renderSkills(catalog)
+  if (bot.unreadCount) {
+    await api(base + '/mark-read', 'POST')
+    if (run !== generation || item !== bot) return
+    item.unreadCount = 0
+  }
+  renderContacts()
+}
+
+const composerInput = $('#composer textarea')
+const targetList = $('#targets')
+const mentions = new Map()
+let searchTimer
+let searchVersion = 0
+let optionIndex = 0
+
+function closeTargets() {
+  clearTimeout(searchTimer)
+  searchVersion++
+  targetList.hidden = true
+  targetList.replaceChildren()
+  composerInput.removeAttribute('aria-activedescendant')
+}
+
+function renderMentions() {
+  const list = $('#mentions')
+  list.replaceChildren()
+  list.hidden = !mentions.size
+  let relayCount = 0
+  for (const [key, target] of mentions) {
+    const chip = element('div')
+    chip.className = 'mention'
+    const label = element('span', '@' + target.name)
+    label.title = target.name + ' · ' + key
+    const relay = target.mode === 'relay'
+    if (relay) relayCount++
+    const toggle = element('button', relay ? '读完传话' : '只读')
+    toggle.type = 'button'
+    toggle.title = relay ? '切换为只读引用' : '切换为读完传话'
+    toggle.setAttribute('aria-pressed', relay)
+    toggle.onclick = () => {
+      target.mode = relay ? 'read' : 'relay'
+      if (target.mode === 'relay') {
+        target.preview = '正在读取最近一条消息…'
+        api('/targets/read', 'POST', { targetType: target.type, targetId: target.id, maxTurns: 1, maxChars: 180 })
+          .then(({ summary }) => {
+            if (mentions.get(key) !== target || target.mode !== 'relay') return
+            target.preview = summary || '目标暂无消息'
+            renderMentions()
+          }).catch(error => {
+            if (mentions.get(key) !== target || target.mode !== 'relay') return
+            if (target.type === 'session' && error.status === 404) {
+              target.preview = '暂无可读消息，仍可传话'
+            } else {
+              target.mode = 'read'
+              notify(error.message)
+            }
+            renderMentions()
+          })
+      }
+      renderMentions()
+      composerInput.focus()
+    }
+    const remove = element('button', '×')
+    remove.type = 'button'
+    remove.setAttribute('aria-label', '移除引用 ' + target.name)
+    remove.onclick = () => {
+      mentions.delete(key)
+      renderMentions()
+      composerInput.focus()
+    }
+    chip.append(label, toggle, remove)
+    list.append(chip)
+    if (relay) {
+      const preview = element('small', '最近消息 · ' + target.preview)
+      preview.title = target.preview
+      list.append(preview)
+    }
+  }
+  $('#relayHint').hidden = !relayCount
+  $('#relayHint').textContent = '发送时将把下方正文传给 ' + relayCount + ' 个目标并唤醒对方'
+  $('#send').title = relayCount ? '确认发送传话' : '发送消息'
+  $('#send').setAttribute('aria-label', $('#send').title)
+}
+
+function resetMentions() {
+  closeTargets()
+  mentions.clear()
+  renderMentions()
+}
+
+function highlight(index) {
+  const options = targetList.querySelectorAll('button')
+  if (!options.length) return
+  optionIndex = (index + options.length) % options.length
+  options.forEach((option, i) => option.setAttribute('aria-selected', i === optionIndex))
+  const selected = options[optionIndex]
+  composerInput.setAttribute('aria-activedescendant', selected.id)
+  selected.scrollIntoView({ block: 'nearest' })
+}
+
+function searchTargets() {
+  closeTargets()
+  const end = composerInput.selectionStart
+  const match = /(?<![\w@])@([^\s@]*)$/.exec(composerInput.value.slice(0, end))
+  if (!match || !bot) return
+  const version = searchVersion
+  targetList.hidden = false
+  targetList.append(element('strong', '正在查找…'))
+  searchTimer = setTimeout(async () => {
+    try {
+      const query = new URLSearchParams({ currentBotId: bot.id, q: match[1] })
+      const result = await api('/targets?' + query)
+      if (version !== searchVersion) return
+      targetList.replaceChildren()
+      let count = 0
+      for (const [group, items] of [['其他分身', result.bots], ['最近 AGY 会话', result.sessions]]) {
+        const choices = items.filter(item => !mentions.has(item.type + ':' + item.id))
+        if (!choices.length) continue
+        targetList.append(element('strong', group))
+        for (const item of choices) {
+          const option = element('button')
+          option.type = 'button'
+          option.id = 'target-' + count++
+          option.tabIndex = -1
+          option.setAttribute('role', 'option')
+          const details = item.type === 'bot' ? item.engine + ' · ' + (item.role || item.id) :
+            new Date(item.updatedAt).toLocaleString() + ' · ' + item.id
+          option.append(element('span', item.name), element('small', details))
+          option.onmousedown = event => event.preventDefault()
+          option.onclick = () => {
+            if (mentions.size >= 8) return notify('一次最多引用 8 个目标')
+            mentions.set(item.type + ':' + item.id, { ...item, mode: 'read' })
+            composerInput.setRangeText('', match.index, end, 'end')
+            closeTargets()
+            renderMentions()
+            composerInput.focus()
+          }
+          targetList.append(option)
+        }
+      }
+      if (!count) targetList.append(element('strong', '没有匹配的目标'))
+      highlight(0)
+    } catch (error) {
+      if (version === searchVersion) targetList.replaceChildren(element('strong', error.message))
+    }
+  }, 130)
+}
+
+composerInput.oninput = searchTargets
+composerInput.onclick = searchTargets
+document.addEventListener('pointerdown', event => {
+  if (event.target !== composerInput && !targetList.contains(event.target)) closeTargets()
+})
+
+submit('#composer', async ({ content }, form) => {
+  if (running || saving || !connected) return
+  const active = bot
+  const selected = [...mentions.values()].map(({ type, id, mode }) => ({ type, id, mode }))
+  const relay = selected.some(target => target.mode === 'relay')
+  if (relay) progress('正在投递…')
+  let result
+  try {
+    result = await botApi('/messages', 'POST', { content, stream: true, mentions: selected })
+  } finally {
+    if (active === bot && relay && !running) progress('Enter 发送，Shift + Enter 换行')
+  }
+  if (active !== bot) return
+  if (form.elements.content.value === content) form.reset()
+  resetMentions()
+  if (result.userMessage.content !== content) notify('已遮蔽敏感内容')
+  form.elements.content.focus()
+})
+on($('#stop'), 'click', async () => {
+  if (!running) return
+  const runId = running
+  await botApi('/abort', 'POST', { runId })
+  if (running === runId) progress('正在停止…')
+})
+composerInput.onkeydown = event => {
+  if (event.isComposing) return
+  if (!targetList.hidden) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeTargets()
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      highlight(optionIndex + (event.key === 'ArrowUp' ? -1 : 1))
+      return
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      targetList.querySelector('button[aria-selected=true]')?.click()
+      return
+    }
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    $('#composer').requestSubmit()
+  }
+}
+submit('#soul', async data => {
+  const active = bot
+  const { soul } = await botApi('/soul', 'PUT', data)
+  if (active === bot) $('#soul textarea').value = soul
+  notify('已保存人设')
+})
+submit('#config', async data => {
+  const active = bot
+  const updated = await botApi('', 'PATCH', data)
+  Object.assign(active, updated.bot)
+  renderContacts()
+  if (active === bot) {
+    $('#empty h1').textContent = bot.name
+    $('#empty p').textContent = bot.role
+  }
+  notify('已保存设置')
+})
+$('#deleteBot').onclick = () => {
+  const { id, name } = bot
+  confirmDelete('删除「' + name + '」？',
+    '对话、四件套和分身专属工作目录将一起删除。自选的外部目录和全局用户档案会保留。', async () => {
+      await api('/bots/' + id, 'DELETE')
+      drawer(false)
+      await load()
+    })
+}
+
+function renderMemories(notes) {
+  const list = $('#results')
+  list.replaceChildren()
+  if (!notes.length) list.append(element('p', $('#query').value ? '没有匹配的记忆' : '还没有私有记忆'))
+  for (const note of notes) {
+    const row = element('div')
+    row.className = 'row entry'
+    const remove = element('button', '删除')
+    remove.onclick = () => confirmDelete('删除这条记忆？', note.content, async () => {
+      await botApi('/memories/' + note.id, 'DELETE')
+      await refreshNotes()
+    })
+    row.append(element('span', note.content), remove)
+    list.append(row)
+  }
+}
+async function refreshNotes() {
+  const active = bot
+  const q = $('#query').value
+  const result = await botApi('/memories?q=' + encodeURIComponent(q))
+  if (bot === active && q === $('#query').value) renderMemories(result.memories)
+}
+on($('#query'), 'input', refreshNotes)
+submit('#note', async (data, form) => {
+  const active = bot
+  await botApi('/memories', 'POST', data)
+  if (bot !== active) return
+  form.reset()
+  $('#query').value = ''
+  await refreshNotes()
+})
+on($('#editDoc'), 'click', async () => {
+  const active = bot
+  const { memoryDoc } = await botApi('')
+  if (active !== bot) return
+  edit('编辑私有记忆', parent => {
+    field(parent, '用空行分隔不同的记忆', 'memoryDoc', memoryDoc, 'textarea')
+  }, async data => {
+    await botApi('/memory-doc', 'PUT', data)
+    await refreshNotes()
+  })
+})
+
+function renderSkills({ skills, mountedSkills }) {
+  const list = $('#mounts')
+  list.replaceChildren(element('p', skills.length ? '勾选后挂载到当前分身。' : '创建后可勾选挂载。'))
+  for (const skill of skills) {
+    const input = field(list, skill.name + ' · ' + skill.summary, skill.name, mountedSkills.includes(skill.name), 'checkbox')
+    input.parentElement.classList.add('entry')
+    on(input, 'change', async () => {
+      const active = bot
+      const selected = [...list.querySelectorAll(':checked')].map(item => item.name)
+      const inputs = list.querySelectorAll('input')
+      inputs.forEach(item => { item.disabled = true })
+      try {
+        const result = await botApi('/skills/mounted', 'PUT', { mountedSkills: selected })
+        Object.assign(active, result.bot)
+      } catch (error) {
+        input.checked = !input.checked
+        throw error
+      } finally {
+        inputs.forEach(item => { item.disabled = false })
+      }
+    })
+  }
+}
+submit('#skill', async (data, form) => {
+  const active = bot
+  await botApi('/skills', 'POST', data)
+  if (active !== bot) return
+  form.reset()
+  const catalog = await botApi('/skills')
+  if (active === bot) renderSkills(catalog)
+})
+
+let schedules = []
+const planRows = new Map()
+const statuses = {
+  success: '成功', failed: '失败', skipped_precheck: '跳过 · 前置条件未满足',
+  skipped_overlap: '跳过 · 上一轮未结束', skipped_busy: '跳过 · 分身忙碌', cancelled: '已停止'
+}
+const triggers = { stdout_changed: '输出变化', exit_nonzero: '非零退出' }
+
+on($('#unread'), 'click', async () => {
+  const active = bot
+  await botApi('/mark-read', 'POST')
+  active.unreadCount = 0
+  renderContacts()
+})
+
+function checkSettings(plan) {
+  return typeof plan.precheck === 'string' ? { command: plan.precheck } : plan.precheck || {}
+}
+
+function runLabel(run) {
+  const status = statuses[run.status] || run.status
+  const webhook = { pending: '投递中', failed: '投递失败', success: '已投递' }[run.webhookStatus]
+  return [status, new Date(run.timestamp).toLocaleString(), webhook, run.webhookDetail].filter(Boolean).join(' · ')
+}
+
+function showRun(run) {
+  const card = planRows.get(run.scheduleId)
+  if (!card || card.latest?.timestamp > run.timestamp && card.latest.id !== run.id) return
+  card.latest = run
+  card.status.textContent = runLabel(run)
+  card.status.classList.toggle('failed', run.status === 'failed' || run.webhookStatus === 'failed')
+  card.history.hidden = true
+}
+
+async function savePlans(items) {
+  const active = bot
+  const result = await botApi('/schedules', 'PUT', { schedules: items })
+  if (active === bot) renderPlans(result)
+}
+
+function editPlan(plan = {}) {
+  const pre = checkSettings(plan)
+  edit(plan.id ? '编辑巡检计划' : '新建巡检计划', parent => {
+    field(parent, '名称', 'name', plan.name, 'text', true)
+    field(parent, '启用自动巡检', 'enabled', plan.enabled, 'checkbox')
+    field(parent, 'Cron（分 时 日 月 星期）', 'cron', plan.cron ?? '0 9 * * *', 'text', true)
+    field(parent, '时区', 'timezone', plan.timezone ?? 'Asia/Shanghai', 'text', true)
+    field(parent, '前置检查命令（可选）', 'command', pre.command).placeholder = 'git status --porcelain'
+    parent.append(element('p', '命令以本机用户权限执行，不受引擎沙箱限制。仅填写可信命令，勿包含凭据。'))
+    const label = element('label', '唤醒条件')
+    const select = element('select')
+    select.name = 'triggerOn'
+    for (const [key, title] of Object.entries(triggers)) select.add(new Option(title, key))
+    select.value = pre.triggerOn || 'stdout_changed'
+    label.append(select)
+    parent.append(label)
+    const timeout = field(parent, '前置检查超时（毫秒）', 'timeoutMs', pre.timeoutMs ?? 15000, 'number', true)
+    timeout.min = 1
+    timeout.max = 60000
+    field(parent, '专属技能标识（可选）', 'skill', plan.skill)
+    field(parent, '巡检要求', 'prompt', plan.prompt, 'textarea').rows = 3
+    field(parent, 'Webhook URL（可选，将发送巡检摘要）', 'webhookUrl', plan.webhookUrl, 'url')
+  }, async ({ command, triggerOn, timeoutMs, enabled, ...fields }) => {
+    const updated = { ...fields, id: plan.id || crypto.randomUUID(), enabled: Boolean(enabled),
+      precheck: { command, triggerOn, timeoutMs: Number(timeoutMs) } }
+    await savePlans(plan.id ? schedules.map(item => item === plan ? updated : item) : [...schedules, updated])
+  })
+}
+
+function renderPlans({ schedules: items, latestRuns }) {
+  schedules = items
+  planRows.clear()
+  const list = $('#items')
+  list.replaceChildren()
+  if (!items.length) list.append(element('small', '还没有计划。新建后可先手动运行一次。'))
+  for (const plan of items) {
+    const base = '/schedules/' + encodeURIComponent(plan.id)
+    const group = element('div')
+    group.className = 'plan'
+    const heading = element('div')
+    heading.className = 'row'
+    heading.append(element('strong', plan.name))
+    const toggle = field(heading, '启用', 'enabled', plan.enabled, 'checkbox')
+    on(toggle, 'change', async () => {
+      toggle.disabled = true
+      try {
+        await savePlans(items.map(item => item === plan ? { ...plan, enabled: toggle.checked } : item))
+      } catch (error) {
+        toggle.checked = !toggle.checked
+        toggle.disabled = false
+        throw error
+      }
+    })
+    const pre = checkSettings(plan)
+    const preInfo = pre.command ? [triggers[pre.triggerOn || 'stdout_changed'], pre.command, (pre.timeoutMs || 15000) + ' ms'].join(' · ') : '无前置检查'
+    const status = element('small', '尚未运行')
+    const actions = element('div')
+    actions.className = 'plan-actions'
+    const history = element('div')
+    history.hidden = true
+    const run = element('button', '立即运行')
+    const records = element('button', '历史')
+    const modify = element('button', '编辑')
+    const remove = element('button', '删除')
+    actions.append(run, records, modify, remove)
+    group.append(heading, element('code', plan.cron + ' · ' + plan.timezone), element('small', preInfo), status)
+    const skip = pre.command && field(group, '本次跳过前置检查', 'skip', false, 'checkbox')
+    on(run, 'click', async () => {
+      const active = bot
+      run.disabled = true
+      run.textContent = '运行中…'
+      try {
+        const result = await botApi(base + '/run', 'POST', { skipPrecheck: Boolean(skip?.checked) })
+        if (active === bot) showRun(result.run)
+      } finally {
+        if (skip) skip.checked = false
+        run.disabled = false
+        run.textContent = '立即运行'
+      }
+    })
+    on(records, 'click', async () => {
+      if (!history.hidden) { history.hidden = true; return }
+      const active = bot
+      const selected = generation
+      const { runs } = await botApi(base + '/runs')
+      if (selected !== generation || active !== bot || !history.isConnected) return
+      history.replaceChildren()
+      for (const row of runs) history.append(element('b', runLabel(row)), element('p', row.summary))
+      if (!runs.length) history.append(element('small', '暂无运行记录'))
+      history.hidden = false
+    })
+    modify.onclick = () => editPlan(plan)
+    remove.onclick = () => confirmDelete('删除「' + plan.name + '」？', '将停止后续调度，已归档的对话会保留。',
+      () => savePlans(items.filter(item => item !== plan)))
+    group.append(actions, history)
+    list.append(group)
+    planRows.set(plan.id, { status, history })
+  }
+  latestRuns.forEach(showRun)
+}
+$('#addPlan').onclick = () => editPlan()
+
+load().catch(error => notify(error.message))
+
+api('/engines').then(result => {
+  engines = result.engines
+  renderRuntime()
+}).catch(error => {
+  engineError = '引擎探测请求失败。' + error.message
+  renderRuntime()
+})
+window.addEventListener('pagehide', () => source?.close())
+window.addEventListener('pageshow', event => { if (event.persisted) connectStream() })

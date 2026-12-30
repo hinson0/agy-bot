@@ -1,0 +1,12 @@
+{
+  "name": "agy-bot",
+  "displayName": "Agy Bot",
+  "version": "0.1.0",
+  "description": "Antigravity 原生常驻多引擎分身工作台，集中管理对话、人设、私有记忆、专属技能与定时巡检。",
+  "logo": "assets/logo.svg",
+  "homepage": "https://github.com/hinson0/agy-bot",
+  "repository": "https://github.com/hinson0/agy-bot",
+  "license": "MIT",
+  "keywords": ["antigravity", "bot", "memory", "sidecar"],
+  "suggestedPrompts": ["如何在 Agy Bot 中创建常驻分身？", "如何给巡检助手添加私有记忆？"]
+}

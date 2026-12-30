@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="agy-bot-csrf" content="{{csrf}}">
+  <title>Agy Bot</title>
+  <link rel="icon" href="/assets/logo.svg?v={{version}}">
+  {{sdk}}
+  <link rel="stylesheet" href="/app.css?v={{version}}">
+  <script src="/app.js?v={{version}}" defer></script>
+</head>
+<body>
+  <nav id="rail" aria-label="分身通讯录">
+    <header><img src="/assets/logo.svg?v={{version}}" alt="" width="30" height="30"> Agy Bot</header>
+    <div class="row"><strong>常驻分身</strong><button class="new icon" title="新建分身" aria-label="新建分身">＋</button></div>
+    <div id="contacts"></div>
+    <button class="profile">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+      全局用户档案
+    </button>
+  </nav>
+  <main>
+    <header>
+      <div class="row">
+        <strong id="current"></strong>
+        <select id="picker" aria-label="切换分身"></select>
+        <button type="button" id="unread" title="标为已读" hidden></button>
+        <span class="dot" id="otherUnread" title="其他分身有未读巡检" hidden></span>
+        <button class="new icon compact" aria-label="新建分身">＋</button>
+        <button id="open" class="icon compact" aria-label="分身设置">
+          <svg viewBox="0 0 24 24"><path d="M4 7h5m5 0h6M4 17h8m5 0h3"/><circle cx="11" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+        </button>
+      </div>
+      <fieldset id="runtime" hidden>
+        <label>引擎<select name="engine"></select></label>
+        <label>模型<select name="model"></select></label>
+        <label>思考<select name="effort"></select></label>
+        <label>权限<select name="permissionMode"></select></label>
+      </fieldset>
+      <small id="syncWarning" role="alert" hidden></small>
+      <small id="diagnostic" role="status"></small>
+    </header>
+    <section id="history" aria-label="对话记录">
+      <div id="empty">
+        <svg class="portrait" viewBox="0 0 156 116" aria-hidden="true">
+          <ellipse cx="78" cy="99" rx="35" ry="4" fill="currentColor" opacity=".1"/>
+          <path d="M77 32V19M42 52q-11 0-11 12t11 12m72-24q11 0 11 12t-11 12" stroke="currentColor" stroke-width="5" fill="none"/>
+          <circle cx="77" cy="16" r="6" fill="currentColor"/>
+          <rect x="39" y="30" width="78" height="60" rx="24" fill="var(--tint)" stroke="currentColor" stroke-width="3"/>
+          <rect x="49" y="43" width="58" height="33" rx="16" fill="currentColor"/>
+          <path d="M67 56v7m22-7v7" stroke="var(--bg)" stroke-width="5" stroke-linecap="round"/>
+          <path d="M123 9q1 11 12 12-11 1-12 12-1-11-12-12 11-1 12-12M23 25q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8" fill="currentColor"/>
+          <circle cx="108" cy="78" r="14" fill="#a2eedb" fill-opacity=".87" stroke="#255f63" stroke-width="3"/>
+          <path d="m118 89 10 10" stroke="#255f63" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        <h1></h1>
+        <p></p>
+        <button id="first" class="primary new">新建分身</button>
+      </div>
+      <div id="messages" role="log"></div>
+    </section>
+    <footer>
+      <form id="composer">
+        <div id="targets" role="listbox" aria-label="选择引用目标" hidden></div>
+        <div id="mentions" aria-label="引用目标" hidden></div>
+        <small id="relayHint" hidden></small>
+        <textarea name="content" aria-label="消息" placeholder="写一条消息，输入 @ 引用分身或会话…" rows="2"
+          aria-autocomplete="list" aria-controls="targets" required></textarea>
+        <div class="row">
+          <small id="progress" role="status">连接中…</small>
+          <button type="button" id="stop" hidden>停止</button>
+          <button id="send" class="primary icon" title="发送消息" aria-label="发送消息" disabled>
+            <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+        </div>
+      </form>
+    </footer>
+  </main>
+  <div id="shade" hidden></div>
+  <aside id="drawer" aria-label="分身设置">
+    <header>分身设置<button class="compact icon" id="close" aria-label="关闭设置">×</button></header>
+    <button class="compact profile">全局用户档案</button>
+    <div id="settings">
+      <div id="tabs">
+        <button data-tab="persona" aria-pressed="true">人设</button>
+        <button data-tab="memory">记忆</button>
+        <button data-tab="skills">技能</button>
+        <button data-tab="routines">定时</button>
+      </div>
+      <section id="persona">
+        <form id="soul">
+          <label>人设与禁区<textarea name="soul" rows="9" placeholder="职责、沟通风格和禁止执行的操作"></textarea></label>
+          <button class="primary">保存人设</button>
+        </form>
+      </section>
+      <section id="memory" hidden>
+        <div class="row"><strong>私有记忆</strong><button id="editDoc">编辑全文</button></div>
+        <input type="search" id="query" aria-label="检索记忆" placeholder="检索记忆…">
+        <div id="results"></div>
+        <form id="note">
+          <textarea name="content" rows="3" aria-label="新记忆" placeholder="记下一条长期事实…" required></textarea>
+          <button class="primary">添加记忆</button>
+        </form>
+      </section>
+      <section id="skills" hidden>
+        <strong>专属技能</strong>
+        <div id="mounts"></div>
+        <form id="skill">
+          <label>技能标识<input name="name" placeholder="check-build" required></label>
+          <label>技能说明<textarea name="content" rows="5" placeholder="写入 SKILL.md 的检查步骤" required></textarea></label>
+          <button class="primary">创建技能</button>
+        </form>
+      </section>
+      <section id="routines" hidden>
+        <div class="row"><strong>定时巡检</strong><button class="primary" id="addPlan">＋ 新建计划</button></div>
+        <p>工作台后台服务运行时按计划检查。前置检查未触发时，不调用模型。</p>
+        <div id="items"></div>
+      </section>
+      <form id="config">
+        <label>默认工作目录<input name="defaultCwd" placeholder="留空使用分身专属工作目录"></label>
+        <details>
+          <summary>分身资料</summary>
+          <label>名称<input name="name" required></label>
+          <label>职责<input name="role"></label>
+        </details>
+        <button>保存设置</button>
+      </form>
+      <div class="row danger"><strong>危险操作</strong><button id="deleteBot">删除分身</button></div>
+    </div>
+  </aside>
+
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <form>
+      <h2 id="editorTitle"></h2>
+      <div id="fields"></div>
+      <div class="actions"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle"></h2>
+    <p id="warning"></p>
+    <label class="inline"><input type="checkbox">我已确认，此操作无法撤销</label>
+    <div class="actions">
+      <button autofocus class="primary cancel">取消</button><button id="destroy" disabled>确认删除</button>
+    </div>
+  </dialog>
+  <output role="status" hidden></output>
+</body>
+</html>

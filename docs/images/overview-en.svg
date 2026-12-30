@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="overview-title overview-desc" font-family="system-ui, PingFang SC, Noto Sans CJK SC, sans-serif" id="overview-en-root">
+<title id="overview-title">Persistent bots and scheduled checks</title><desc id="overview-desc">Both views share one workspace. Chats can invite bots, and bots can read or wake chats. Local checks can skip the engine entirely.</desc>
+<defs><marker id="overview-en-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#565571"/></marker></defs>
+<rect width="1200" height="720" fill="#f6f6fb"/>
+<text x="48" y="48" font-size="22" font-weight="740" fill="#584acc" text-anchor="start">Agy Bot</text>
+<text x="48" y="96" font-size="36" font-weight="720" fill="#232438" text-anchor="start">Persistent bots and scheduled checks</text>
+<text x="1152" y="92" font-size="17" font-weight="500" fill="#595b74" text-anchor="end">Antigravity    /    v0.1.0</text>
+<line x1="352" y1="204" x2="444" y2="204" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<line x1="752" y1="180" x2="844" y2="180" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<text x="798" y="170" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">@ CHAT</text>
+<line x1="848" y1="240" x2="756" y2="240" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<text x="802" y="230" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">@ BOT</text>
+<line x1="600" y1="272" x2="600" y2="332" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<line x1="352" y1="404" x2="444" y2="404" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<line x1="752" y1="404" x2="844" y2="404" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<line x1="352" y1="604" x2="444" y2="604" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<line x1="600" y1="536" x2="600" y2="476" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<text x="612" y="511" font-size="14" font-weight="680" fill="#45465e" text-anchor="start">TRIGGER</text>
+<line x1="752" y1="604" x2="844" y2="604" stroke="#565571" stroke-width="2" marker-end="url(#overview-en-arrow)"/>
+<text x="798" y="594" font-size="14" font-weight="680" fill="#45465e" text-anchor="middle">SKIP</text>
+<rect x="48" y="136" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="164" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">VIEWS</text>
+<text x="68" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Two entry points</text>
+<text x="68" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Auxiliary pane   /</text>
+<text x="68" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Sidebar   /sidebar</text>
+<rect x="448" y="136" width="304" height="136" rx="8" fill="#eeebff" stroke="#584acc" stroke-width="2"/>
+<text x="468" y="164" font-size="15" font-weight="680" fill="#584acc" text-anchor="start">WORKSPACE</text>
+<text x="468" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Persistent bots</text>
+<text x="468" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Chat and bot settings</text>
+<text x="468" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">@ another bot or chat</text>
+<rect x="848" y="136" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="164" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">TWO-WAY @</text>
+<text x="868" y="198" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Regular chat</text>
+<text x="868" y="230" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Invite a bot for one turn</text>
+<text x="868" y="254" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Read a chat or send a relay</text>
+<rect x="48" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">LOCAL DATA</text>
+<text x="68" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Bot context</text>
+<text x="68" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Profile and bot persona</text>
+<text x="68" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Private memory and skills</text>
+<rect x="448" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="468" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">LOCAL CLI</text>
+<text x="468" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Engine gateway</text>
+<text x="468" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">agy   /   codex   /   adapters</text>
+<text x="468" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Use existing CLI sign-ins</text>
+<rect x="848" y="336" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="364" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">RESULTS</text>
+<text x="868" y="398" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Thread and alerts</text>
+<text x="868" y="430" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">History and unread alerts</text>
+<text x="868" y="454" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Optional outbound webhook</text>
+<rect x="48" y="536" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="68" y="564" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">ROUTINES</text>
+<text x="68" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Cron schedule</text>
+<text x="68" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">5 fields, IANA time zone</text>
+<text x="68" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">At least 60 s apart</text>
+<rect x="448" y="536" width="304" height="136" rx="8" fill="#eeebff" stroke="#584acc" stroke-width="2"/>
+<text x="468" y="564" font-size="15" font-weight="680" fill="#584acc" text-anchor="start">LOCAL COMMAND</text>
+<text x="468" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Optional pre-check</text>
+<text x="468" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">New output or nonzero exit</text>
+<text x="468" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">If omitted, run directly</text>
+<rect x="848" y="536" width="304" height="136" rx="8" fill="#ffffff" stroke="#c8c8da" stroke-width="1"/>
+<text x="868" y="564" font-size="15" font-weight="680" fill="#595b74" text-anchor="start">QUIET SKIP</text>
+<text x="868" y="598" font-size="23" font-weight="680" fill="#232438" text-anchor="start">Zero engine calls</text>
+<text x="868" y="630" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">No model quota used</text>
+<text x="868" y="654" font-size="17" font-weight="450" fill="#45465e" text-anchor="start">Record the reason locally</text>
+</svg>
