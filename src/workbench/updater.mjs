@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { check, errorCode, exists, read, redactSecrets, save } from '../store/files.mjs'
 import { executable } from '../engines/cli.mjs'
@@ -15,6 +16,8 @@ const MAX_RELEASE_NOTES_CHARS = 32 * 1024
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const RUNNER_PATH = fileURLToPath(new URL('./update-runner.mjs', import.meta.url))
+// 启动时把自包含更新脚本预读进内存，避免更新触发时原插件目录已被外部重装或覆盖。
+const RUNNER_SOURCE = readFileSync(RUNNER_PATH, 'utf8')
 
 const DEFAULT_REPO_URL = 'https://github.com/hinson0/agy-bot'
 const SEMVER_RE = /^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
@@ -122,16 +125,20 @@ function isPidAlive(pid) {
 }
 
 function defaultSpawnUpdater({ agyBin, pluginName, repoUrl, resultPath, fromVersion, targetVersion, env }) {
+  const stagedRunner = join(dirname(resultPath), `.plugin-update-runner-${randomUUID()}.mjs`)
+  save(stagedRunner, RUNNER_SOURCE, 0o600)
+  // 宿主 Sidecar 的 process.execPath 为 Electron Helper，必须设置 ELECTRON_RUN_AS_NODE=1 才能以纯 Node 模式执行脚本。
   const child = spawn(process.execPath, [
-    RUNNER_PATH,
+    stagedRunner,
     '--agy-bin', agyBin,
     '--plugin', pluginName,
     '--repo', repoUrl,
     '--result', resultPath,
     '--from', fromVersion,
-    '--to', targetVersion
+    '--to', targetVersion,
+    '--cleanup-self'
   ], {
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...env, ELECTRON_RUN_AS_NODE: '1' },
     detached: true,
     stdio: 'ignore',
     windowsHide: true

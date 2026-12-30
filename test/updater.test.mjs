@@ -567,6 +567,24 @@ process.exit(0);
     assert.equal(s3.status, 'failed')
     assert.equal(s3.recovered, false)
     assert.match(s3.error, /agy plugin enable agy-bot/)
+
+    // 4. 自包含副本复制到任意独立目录后仍可执行且 --cleanup-self 自动清理，同时剥离 ELECTRON_RUN_AS_NODE
+    writeFileSync(logPath, '', 'utf8')
+    const isolatedDir = tempDir('agy-runner-isolated-')
+    const stagedScript = join(isolatedDir, 'staged-runner.mjs')
+    const r4 = join(isolatedDir, 'r4.json')
+    try {
+      writeFileSync(stagedScript, readFileSync(runnerPath, 'utf8'), 'utf8')
+      await execFileAsync(process.execPath, [
+        stagedScript, '--agy-bin', fakeAgy, '--plugin', 'agy-bot',
+        '--repo', 'https://github.com/hinson0/agy-bot', '--result', r4,
+        '--from', '0.1.0', '--to', '0.2.0', '--delay-ms', '0', '--cleanup-self'
+      ], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      assert.equal(JSON.parse(readFileSync(r4, 'utf8')).status, 'succeeded')
+      assert.throws(() => readFileSync(stagedScript), /ENOENT/)
+    } finally {
+      rmSync(isolatedDir, { recursive: true, force: true })
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
