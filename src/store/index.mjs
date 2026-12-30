@@ -328,7 +328,8 @@ export class Store {
 export function compileBotContext({ dataDir, botId, query, store: existing, fallbackTerms = [], sync = true }) {
   const store = existing ?? new Store(dataDir, { initialize: sync })
   try {
-    const { mountedSkills } = store.getBot(botId)
+    const bot = store.getBot(botId)
+    const { mountedSkills } = bot
     const matches = store.memories(botId, query, { sync })
     if (!matches.length) {
       for (const term of fallbackTerms) {
@@ -339,8 +340,13 @@ export function compileBotContext({ dataDir, botId, query, store: existing, fall
     const notes = [...new Set(matches.map(row => row.content))].slice(0, 8)
     const skills = store.skills(botId).filter(skill => mountedSkills.includes(skill.name))
       .map(skill => `${resolve(store.path(botId, 'skills'), skill.name, 'SKILL.md')} — ${skill.summary}`)
+    const soulSection = [
+      `你是常驻分身「${bot.name}」。请直接回复「用户消息」，不要把普通对话当作代码仓库实施计划（除非用户明确要求，否则不要创建 Implementation Plan 或 Walkthrough 产物）。`,
+      bot.role && ('职责简介：' + bot.role),
+      store.soul(botId)
+    ].filter(Boolean).join('\n\n')
     return [
-      '## 全局用户档案\n' + store.userProfile(), '## 人设\n' + store.soul(botId),
+      '## 全局用户档案\n' + store.userProfile(), '## 人设\n' + soulSection,
       '## 私有记忆\n' + notes.join('\n\n'), '## 专属技能\n' + skills.join('\n')
     ].join('\n\n')
   } finally {

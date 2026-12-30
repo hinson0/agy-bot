@@ -113,7 +113,7 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
   const userMessage = savedMessage ?? store.addMessage(bot.id, prompt)
   const controller = new AbortController()
   const runId = 'run:' + randomUUID()
-  const run = { runId, botId: bot.id, root: resolve(store.root), userMessage, controller, text: '' }
+  const run = { runId, botId: bot.id, root: resolve(store.root), userMessage, controller, text: '', activity: '思考中…', startedAt: Date.now(), hasText: false }
   active.set(runId, run)
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -123,7 +123,7 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
   async function execute() {
     let status = 'completed'
     try {
-      event('status', { status: 'running', userMessage })
+      event('status', { status: 'running', userMessage, activity: run.activity, startedAt: run.startedAt })
       const baseContext = compileBotContext({ store, botId: bot.id, query: userMessage.content.slice(0, 2048) })
       const context = [baseContext, additionalContext].filter(Boolean).join('\n\n')
       const input = internalMarker + '\n' + context + '\n\n## 用户消息\n' + userMessage.content
@@ -132,8 +132,19 @@ export function startBotTurn({ store, bot, prompt, cwd, permissionMode = bot.per
         runId, bot, model, effort, permissionMode, cwd, env: { ...env, AGY_BOT_INTERNAL: '1' },
         context, input, prompt: userMessage.content,
         engineSessionId: store.engineSessionId(bot.id, driver.id, cwd), signal: controller.signal,
+        onActivity(label) {
+          if (controller.signal.aborted || !active.has(runId)) return
+          const clean = redactSecrets(String(label ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120)
+          if (!clean || clean === run.activity) return
+          run.activity = clean
+          event('activity', { activity: clean, startedAt: run.startedAt })
+        },
         onDelta(chunk) {
           if (controller.signal.aborted || !active.has(runId) || !chunk) return
+          if (!run.hasText) {
+            run.hasText = true
+            run.activity = '正在生成回复…'
+          }
           // 凭据可能跨多个 delta。命中后停止展示后续原始片段，等完整回复脱敏后替换。
           const window = masked ? '' : run.text.slice(-4096) + chunk
           run.text += chunk

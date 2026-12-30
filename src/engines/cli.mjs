@@ -170,6 +170,7 @@ async function stream(spec, ctx) {
     if (!data || typeof data !== 'object') return
     const event = spec.parse(data)
     if (!event) return
+    if (typeof event.activity === 'string' && event.activity.trim()) ctx.onActivity?.(event.activity.trim())
     if (event.failed) {
       const hint = typeof event.error === 'string' ? summarizeDiagnostic(event.error) : ''
       throw new Error(hint ? '引擎执行失败：' + hint : '引擎执行失败，请检查登录、模型、权限和网络连接')

@@ -90,6 +90,12 @@ test('人设、技能、计划与上下文隔离', t => {
     assert.ok(context.includes(text))
   }
   assert.doesNotMatch(context, /保密内容|未挂载|构建成功|先看日志/)
+
+  const blank = store.createBot({ id: 'news-bot', name: '每日新闻', role: '汇总 AI 要闻' })
+  const blankContext = compileBotContext({ dataDir, botId: blank.id, query: '新闻' })
+  assert.ok(blankContext.includes('每日新闻'))
+  assert.ok(blankContext.includes('职责简介：汇总 AI 要闻'))
+  assert.ok(blankContext.includes('不要把普通对话当作代码仓库实施计划'))
 })
 
 test('FTS5 召回、中文子串、通配符转义、外部编辑与重复段落删除', t => {

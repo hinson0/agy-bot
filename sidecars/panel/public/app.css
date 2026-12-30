@@ -140,6 +140,7 @@ output { position: fixed; inset: auto 50% 16px auto; transform: translateX(50%);
 }
 @media (prefers-reduced-motion: reduce) {
   aside { transition: none; }
+  .pulse, article.streaming .reply-body:not([hidden])::after { animation: none; }
 }
 
 #runtime {
@@ -159,7 +160,19 @@ output { position: fixed; inset: auto 50% 16px auto; transform: translateX(50%);
 article.assistant { margin-left: 0; margin-right: auto; max-width: 100%; }
 article.assistant div { background: var(--ab-card); border-radius: 16px 16px 16px 4px; }
 article.assistant time { text-align: left; }
-article.streaming div::after { content: ' ▍'; color: var(--ab-primary); }
+.thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--ab-muted); font-size: 13px; line-height: 1.4; }
+.pulse {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--ab-primary); animation: ab-pulse 1.2s ease-in-out infinite;
+}
+.thinking .step { color: var(--ab-text); font-weight: 500; }
+.thinking .elapsed { font-size: 12px; color: var(--ab-muted); font-variant-numeric: tabular-nums; }
+.reply-body { margin: 8px 0 0; white-space: pre-wrap; color: var(--ab-text); font-size: 14px; }
+article.streaming .reply-body:not([hidden])::after {
+  content: ' ▍'; color: var(--ab-primary); animation: ab-blink 1s steps(2, start) infinite;
+}
+@keyframes ab-pulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.1); } }
+@keyframes ab-blink { to { visibility: hidden; } }
 main { container-type: inline-size; }
 @container (max-width: 455px) {
   #runtime { grid-template-columns: 1fr 1.4fr; gap: 5px 8px; }

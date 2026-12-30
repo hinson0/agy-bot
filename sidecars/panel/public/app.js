@@ -198,8 +198,18 @@ for (const button of all('.new')) {
   button.onclick = () => edit('新建常驻分身', parent => {
     field(parent, '名称', 'name', '', 'text', true)
     field(parent, '标识（可选，留空自动生成）', 'botId')
-    field(parent, '职责', 'role')
-    field(parent, '执行引擎', 'engine', 'agy', 'text', true)
+    const role = field(parent, '职责简介（可选，显示在列表副标题）', 'role')
+    role.placeholder = '例如：每日汇总 AI 新闻 / 检查构建与测试结果'
+    const engineLabel = element('label', '执行引擎')
+    const select = element('select')
+    select.name = 'engine'
+    const list = engines?.length ? engines : [{ id: 'agy', label: 'Antigravity' }, { id: 'codex', label: 'Codex' }]
+    for (const item of list) select.add(new Option(item.label + ' (' + item.id + ')', item.id, false, item.id === 'agy'))
+    engineLabel.append(select)
+    parent.append(engineLabel)
+    const soul = field(parent, '人设与禁区（可选）', 'soul', '', 'textarea')
+    soul.rows = 3
+    soul.placeholder = '沟通风格、工作步骤和禁止执行的操作，也可稍后在右侧修改'
     parent.append(element('small', '初始权限为只读，可在分身设置中更改。'))
   }, async ({ botId, ...data }) => {
     const created = await api('/bots', 'POST', { ...data, id: botId || undefined })
@@ -380,10 +390,58 @@ function connectStream() {
   let delay = 500
   let connectedAt
   let draft
-  const stream = { close() { clearTimeout(timer); events?.close(); controller.abort() } }
+  let draftStep
+  let draftElapsed
+  let draftBody
+  let draftStartedAt = 0
+  let elapsedTimer
+  function stopElapsed() {
+    clearInterval(elapsedTimer)
+    elapsedTimer = undefined
+  }
+  function tickElapsed() {
+    if (!draftElapsed) return
+    draftElapsed.textContent = Math.max(0, Math.floor((Date.now() - draftStartedAt) / 1000)) + 's'
+  }
+  function clearDraft() {
+    stopElapsed()
+    draft?.remove()
+    draft = draftStep = draftElapsed = draftBody = undefined
+  }
+  function createDraft(partial, activity, startedAt) {
+    clearDraft()
+    $('#empty').hidden = true
+    draftStartedAt = Number.isFinite(startedAt) ? startedAt : Date.now()
+    const item = element('article')
+    item.className = 'assistant streaming'
+    const bubble = element('div')
+    const thinking = element('span')
+    thinking.className = 'thinking'
+    thinking.setAttribute('role', 'status')
+    const pulse = element('i')
+    pulse.className = 'pulse'
+    pulse.setAttribute('aria-hidden', 'true')
+    draftStep = element('span', activity || (partial ? '正在生成回复…' : '思考中…'))
+    draftStep.className = 'step'
+    draftElapsed = element('small', '0s')
+    draftElapsed.className = 'elapsed'
+    thinking.append(pulse, draftStep, draftElapsed)
+    draftBody = element('p', partial || '')
+    draftBody.className = 'reply-body'
+    draftBody.hidden = !partial
+    bubble.append(thinking, draftBody)
+    item.append(bubble)
+    $('#messages').append(item)
+    $('#history').scrollTop = $('#history').scrollHeight
+    draft = item
+    tickElapsed()
+    elapsedTimer = setInterval(tickElapsed, 1000)
+  }
+  const stream = { close() { clearTimeout(timer); stopElapsed(); events?.close(); controller.abort() } }
   source = stream
   function reconnect(error) {
     if (signal.aborted || source !== stream) return
+    stopElapsed()
     connected = false
     controls()
     if ([401, 403].includes(error?.status)) {
@@ -428,27 +486,40 @@ function connectStream() {
         running = data.runId
         if (Array.isArray(data.messages)) renderMessages(data.messages)
         else if (data.userMessage) appendMessage(data.userMessage)
-        draft = running && appendMessage({ role: 'assistant streaming', content: data.partial || '' })
-        if (data.error) progress(data.error, true)
-        else progress(running ? '正在回复…' : 'Enter 发送，Shift + Enter 换行')
+        if (running) {
+          const label = data.activity || (data.partial ? '正在生成回复…' : '思考中…')
+          createDraft(data.partial || '', label, data.startedAt || Date.now())
+          progress(label)
+        } else {
+          clearDraft()
+          if (data.error) progress(data.error, true)
+          else progress('Enter 发送，Shift + Enter 换行')
+        }
         break
+      case 'activity': {
+        const label = typeof data.activity === 'string' && data.activity ? data.activity : '思考中…'
+        if (draftStep) draftStep.textContent = label
+        progress(label)
+        break
+      }
       case 'delta':
-        if (!draft?.firstChild || typeof data.delta !== 'string') return
-        draft.firstChild.append(document.createTextNode(data.delta))
+        if (!draftBody || typeof data.delta !== 'string') return
+        draftBody.hidden = false
+        draftBody.append(document.createTextNode(data.delta))
+        if (draftStep) draftStep.textContent = '正在生成回复…'
+        progress('正在生成回复…')
         $('#history').scrollTop = $('#history').scrollHeight
         break
       case 'message':
         if (typeof data.message?.content !== 'string') return
-        draft?.remove()
-        draft = undefined
+        clearDraft()
         appendMessage(data.message)
         break
       case 'error':
         progress(data.error, true)
         break
       case 'done':
-        draft?.remove()
-        draft = undefined
+        clearDraft()
         running = undefined
         if (data.status !== 'error') progress(data.status === 'aborted' ? '已停止' : '回复完成')
         break
@@ -457,7 +528,7 @@ function connectStream() {
   }
   if (token || window.sidecar?.fetch) return openHostStream()
   events = new EventSource('/api' + path)
-  for (const type of ['status', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
+  for (const type of ['status', 'activity', 'delta', 'message', 'receipt', 'routine', 'error', 'done']) events.addEventListener(type, receive)
 }
 
 async function load(id) {

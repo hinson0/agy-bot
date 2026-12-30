@@ -279,6 +279,9 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     assert.equal(first.status, 'running')
     assert.equal(first.userMessage.content, '等待')
     assert.equal((await next('status')).runId, first.runId)
+    const firstActivity = await next('activity')
+    assert.match(firstActivity.activity, /调用工具/)
+    assert.ok(!firstActivity.activity.includes('内部输出'))
     assert.equal((await next('delta')).delta, '你')
     assert.equal((await send('不应重复')).status, 409)
     assert.equal((await fetch(base, { method: 'DELETE', headers })).status, 409)
@@ -287,6 +290,8 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     const snapshot = await second('status')
     assert.equal(snapshot.runId, first.runId)
     assert.equal(snapshot.partial, '你')
+    assert.equal(snapshot.activity, '正在生成回复…')
+    assert.equal(typeof snapshot.startedAt, 'number')
     assert.equal((await post('/abort', {}, {})).status, 401)
     assert.equal((await post('/abort', {}, { ...headers, Origin: 'https://example.org' })).status, 403)
     assert.equal((await post('/abort', { runId: 'outdated' })).status, 409)
@@ -296,6 +301,7 @@ test('回环 HTTP + SSE 的鉴权、409、停止、断线恢复和正常收尾',
     assert.equal((await second('done')).status, 'aborted')
     const turn = await (await send('巡检')).json()
     assert.equal((await next('status')).runId, turn.runId)
+    assert.match((await next('activity')).activity, /调用工具/)
     assert.equal((await next('delta')).delta, '你')
     assert.equal((await next('delta')).delta, '好')
     assert.equal((await next('message')).message.content, '你好')
@@ -446,4 +452,53 @@ test('agy 模型与思考档位正交规范化，且透传脱敏后的结构化�
       return true
     }
   )
+})
+
+test('agy 与 codex 驱动正确解析思考中与工具步骤活动文案', async () => {
+  const { agyDriver } = await import('../src/engines/agy-driver.mjs')
+  const { codexDriver } = await import('../src/engines/codex-driver.mjs')
+  assert.equal(agyDriver.id, 'agy')
+  assert.equal(codexDriver.id, 'codex')
+  // 下面通过 stub 验证真实流式解析输出
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-activity-')))
+  const store = new Store(dir)
+  try {
+    const agyStub = join(dir, 'agy.mjs')
+    writeFileSync(agyStub, `#!/usr/bin/env node
+const send = data => console.log(JSON.stringify(data))
+send({ event: 'init', conversation_id: 's1' })
+send({ event: 'step_update', step_update: { step_type: 'tool', tool_name: 'search_web', tool_info: { parameters: { query: 'AI news' } } } })
+send({ event: 'step_update', step_update: { step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/demo/README.md' } } } })
+send({ event: 'step_update', step_update: { step_type: 'tool', state: 'DONE', tool_name: 'read_file' } })
+send({ event: 'step_update', step_update: { step_type: 'agent_response', text_delta: '完成' } })
+send({ event: 'result', result: { status: 'SUCCESS', response: '完成' } })
+`, { mode: 0o700 })
+    const codexStub = join(dir, 'codex.mjs')
+    writeFileSync(codexStub, `#!/usr/bin/env node
+const send = data => console.log(JSON.stringify(data))
+send({ type: 'thread.started', thread_id: 't1' })
+send({ type: 'item.started', item: { type: 'reasoning' } })
+send({ type: 'item.started', item: { type: 'command_execution', command: 'npm test' } })
+send({ type: 'item.completed', item: { type: 'agent_message', text: '通过' } })
+send({ type: 'turn.completed' })
+`, { mode: 0o700 })
+    const agyEvents = []
+    await runBotTurn({
+      store, bot: { ...store.getBot('ci-bot'), engine: 'agy', defaultCwd: dir }, prompt: '查新闻',
+      env: { AGY_BIN: agyStub }, onEvent: event => { if (event.type === 'activity') agyEvents.push(event.activity) }
+    })
+    assert.ok(agyEvents.some(text => text === '正在搜索网页：AI news'))
+    assert.ok(agyEvents.some(text => text === '正在读取文件：README.md'))
+    assert.ok(agyEvents.at(-1) === '思考中…')
+
+    const codexEvents = []
+    await runBotTurn({
+      store, bot: { ...store.getBot('ci-bot'), engine: 'codex', defaultCwd: dir }, prompt: '跑测试',
+      env: { CODEX_BIN: codexStub }, onEvent: event => { if (event.type === 'activity') codexEvents.push(event.activity) }
+    })
+    assert.ok(codexEvents.includes('正在执行命令：npm test'))
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

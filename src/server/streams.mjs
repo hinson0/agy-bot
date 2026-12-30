@@ -49,7 +49,9 @@ export function createStreams(store, env) {
     // 断线重连或切回分身时，以服务端状态恢复输出，不重复启动回合。
     send(res, {
       type: 'status', botId: id, status: run ? 'running' : 'idle', runId: run?.runId,
-      userMessage: run?.userMessage, partial: redactSecrets(run?.text ?? ''), messages: store.messages(id),
+      userMessage: run?.userMessage, partial: redactSecrets(run?.text ?? ''),
+      activity: run ? redactSecrets(run.activity || '思考中…') : undefined,
+      startedAt: run?.startedAt, messages: store.messages(id),
       error: lastErrors.get(id)
     })
   }

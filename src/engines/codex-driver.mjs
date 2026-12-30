@@ -24,18 +24,38 @@ export const codexDriver = cliDriver({
   },
   parse(data) {
     switch (data.type) {
-      case 'thread.started': return { session: data.thread_id ?? data.threadId }
+      case 'thread.started': return { session: data.thread_id ?? data.threadId, activity: '思考中…' }
+      case 'turn.started': return { activity: '思考中…' }
       case 'turn.failed':
       case 'error': return {
         failed: true,
         error: data.error?.message ?? (typeof data.error === 'string' ? data.error : data.message)
       }
       case 'turn.completed': return { final: data.response ?? data.text }
-      case 'item.completed': return data.item?.type === 'agent_message' ? { item: data.item.text } : null
+      case 'item.started':
+      case 'item.updated': {
+        const item = data.item
+        if (item?.type === 'reasoning') return { activity: '思考中…' }
+        if (item?.type === 'command_execution') {
+          const cmd = String(item.command || '').replace(/\s+/g, ' ').trim().slice(0, 42)
+          return { activity: cmd ? '正在执行命令：' + cmd : '正在执行命令…' }
+        }
+        if (item?.type === 'web_search') return { activity: '正在搜索网页…' }
+        if (item?.type === 'mcp_tool_call') {
+          const tool = String(item.tool || item.server || '').trim().slice(0, 32)
+          return { activity: tool ? '正在调用工具：' + tool : '正在调用工具…' }
+        }
+        if (item?.type === 'file_change') return { activity: '正在修改文件…' }
+        if (item?.type && item.type !== 'agent_message') return null
+        return { delta: data.delta?.text ?? data.delta ?? item?.delta }
+      }
+      case 'item.completed': return data.item?.type === 'agent_message' ? { item: data.item.text } : { activity: '思考中…' }
       case 'agent_message': return { item: data.text ?? data.message }
       default:
+        if (/reasoning/.test(data.type)) return { activity: '思考中…' }
+        if (/web_search/.test(data.type)) return { activity: '正在搜索网页…' }
+        if (/tool|command/.test(data.type)) return { activity: '正在调用工具…' }
         if (data.item?.type && data.item.type !== 'agent_message') return null
-        if (/reasoning|tool|command/.test(data.type)) return null
         return { delta: data.delta?.text ?? data.delta ?? data.item?.delta }
     }
   }
